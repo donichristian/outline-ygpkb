@@ -1289,7 +1289,7 @@ describe("POST /api/ai.chat citation-miss measurement", () => {
     });
 
     for (const result of toolResults ?? []) {
-      void middleware.onChunk?.(
+      await middleware.onChunk?.(
         {} as never,
         {
           type: "TOOL_CALL_RESULT",
@@ -1302,6 +1302,7 @@ describe("POST /api/ai.chat citation-miss measurement", () => {
     }
 
     void middleware.onChunk?.(
+    await middleware.onChunk?.(
       {} as never,
       {
         type: "TEXT_MESSAGE_CONTENT",
