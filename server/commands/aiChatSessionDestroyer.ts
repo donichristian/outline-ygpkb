@@ -1,11 +1,11 @@
 import type { AIChatSession } from "@server/models";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 
 type Props = {
   /** The session to delete. */
   session: AIChatSession;
   /** The request context, supplying the transaction to write within. */
-  ctx: APIContext;
+  ctx: Context;
 };
 
 /**

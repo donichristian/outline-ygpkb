@@ -8,7 +8,7 @@ import {
   AIChatMessageStatus,
 } from "@server/models/AIChatMessage";
 import { requestContext } from "@server/storage/requestContext";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 
 /** Inputs for {@link appendTurn}. */
 export type AppendTurnProps = {
@@ -25,7 +25,7 @@ export type AppendTurnProps = {
   /** The server-minted generation run shared by both rows of the turn. */
   runId: string;
   /** The request context, supplying the authenticated type and client address. */
-  ctx: APIContext;
+  ctx: Context;
   /** The request id used to correlate a failed write with the request. */
   requestId?: string;
   /**
@@ -48,7 +48,7 @@ export type PersistenceMiddlewareProps = {
   /** The server-minted generation run shared by both rows of the turn. */
   runId: string;
   /** The request context the write is attributed to. */
-  ctx: APIContext;
+  ctx: Context;
   /** The request id used to correlate a failed write with the request. */
   requestId?: string;
   /** Releases the per-session in-flight lock, idempotently. */

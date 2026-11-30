@@ -52,6 +52,9 @@ export type Config = {
 export default class AuthStore extends Store<Team> {
   private name = "AUTH_STORE";
 
+  /* Whether a change from another tab is being applied, so it is not written back. */
+  private isApplyingStorageEvent = false;
+
   /* The ID of the user that is currently signed in. */
   @observable
   public currentUserId?: string | null = undefined;
@@ -111,7 +114,20 @@ export default class AuthStore extends Store<Team> {
 
     // persists this entire store to localstorage whenever any keys are changed
     autorun(() => {
-      Storage.set(this.name, this.asJson);
+      const data = this.asJson;
+
+      // An echo of another tab's change can make two tabs flip each other in a loop.
+      if (this.isApplyingStorageEvent) {
+        // Serialize anyway so that nested model fields stay tracked.
+        try {
+          JSON.stringify(data);
+        } catch (_err) {
+          // Storage.set ignores serialization errors in the same way.
+        }
+        return;
+      }
+
+      Storage.set(this.name, data);
     });
 
     // listen to the localstorage value changing in other tabs to react to
@@ -127,16 +143,21 @@ export default class AuthStore extends Store<Team> {
 
         // If we're not signed in then hydrate from the received data, otherwise if
         // we are signed in and the received data contains no user then sign out
-        if (this.authenticated) {
-          if (isNil(newData.user)) {
-            void this.logout({
-              savePath: false,
-              clearCache: false,
-              revokeToken: false,
-            });
+        this.isApplyingStorageEvent = true;
+        try {
+          if (this.authenticated) {
+            if (isNil(newData.user)) {
+              void this.logout({
+                savePath: "tab",
+                clearCache: false,
+                revokeToken: false,
+              });
+            }
+          } else {
+            this.rehydrate(newData);
           }
-        } else {
-          this.rehydrate(newData);
+        } finally {
+          this.isApplyingStorageEvent = false;
         }
       }
     });
@@ -338,7 +359,8 @@ export default class AuthStore extends Store<Team> {
    *
    * @param clearCache Whether to clear the IndexedDB databases used for document caching.
    * @param revokeToken Whether the auth token should attempt to be revoked, this should be
-   * @param savePath Whether the current path should be saved and returned to after login.
+   * @param savePath Whether the current path should be saved and returned to after login,
+   * "tab" saves it for the current tab only.
    * @param userInitiated Whether the logout was initiated by the user.
    * disabled with requests from ApiClient to prevent infinite loops.
    */
@@ -351,13 +373,15 @@ export default class AuthStore extends Store<Team> {
   }: {
     clearCache?: boolean;
     revokeToken?: boolean;
-    savePath?: boolean;
+    savePath?: boolean | "tab";
     userInitiated?: boolean;
   }) => {
     // if this logout was forced from an authenticated route then
     // save the current path so we can go back there once signed in
     if (savePath) {
-      setPostLoginPath(window.location.pathname + window.location.search);
+      setPostLoginPath(window.location.pathname + window.location.search, {
+        tabOnly: savePath === "tab",
+      });
     }
 
     if (revokeToken) {

@@ -17,7 +17,7 @@ import AIChatMessage, {
   AIChatMessageRole,
   AIChatMessageStatus,
 } from "@server/models/AIChatMessage";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 import { AuthenticationType } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import Redis from "@server/storage/redis";
@@ -33,7 +33,7 @@ import { loadServerTools, resolveDocumentReference } from "./tools";
 import { createAiChatAdapter } from "./adapter";
 
 /** The validated context of a chat request. */
-type ChatContext = APIContext<T.AiChatSchemaReq>;
+type ChatContext = Context<T.AiChatSchemaReq>;
 
 /**
  * A message as forwarded to the provider: storage columns and AG-UI parts are
@@ -193,7 +193,7 @@ export async function resolveUpstreamMessages({
     attributes: ["seq", "role", "content"],
     where: { sessionId: session.id },
     order: [["seq", "ASC"]],
-    transaction: ctx.state.transaction,
+    transaction: ctx.transaction,
   });
 
   return toUpstreamMessages(rows, pendingTurn);
@@ -206,7 +206,7 @@ const router = new Router();
  *
  * @param ctx the request context.
  */
-function setSseHeaders(ctx: APIContext) {
+function setSseHeaders(ctx: Context) {
   ctx.set("Content-Type", "text/event-stream");
   ctx.set("Cache-Control", "no-cache");
   ctx.set("X-Accel-Buffering", "no");
@@ -249,7 +249,7 @@ type ChatFallbackKind = "refusal" | "busy";
 
 /** Inputs for {@link refuseWithAgUiRun}. */
 type RefuseWithAgUiRunProps = {
-  ctx: APIContext;
+  ctx: Context;
   message: string;
   kind: ChatFallbackKind;
   runId: string;
@@ -319,8 +319,8 @@ router.post(
   auth({ type: [AuthenticationType.APP] }),
   rateLimiter(RateLimiterStrategy.TenPerMinute),
   validate(T.AiChatSchema),
-  async (ctx: APIContext<T.AiChatSchemaReq>) => {
-    const { user } = ctx.state.auth;
+  async (ctx: Context<T.AiChatSchemaReq>) => {
+    const { user } = ctx.auth;
     assertAiChatEnabled(user);
 
     const { messages } = ctx.input.body;
@@ -446,7 +446,7 @@ router.post(
     try {
       // Every write on this path delegates to `appendTurn`, which opens and
       // commits its own short-lived transaction: `aiChatMessageCreator` never
-      // reads or replaces `ctx.state.transaction`, and `ai.chat` carries no
+      // reads or replaces `ctx.transaction`, and `ai.chat` carries no
       // `transaction()` middleware, so there is none to hold open. That is
       // deliberate and load-bearing — the assistant flush runs after the stream
       // has ended, long after this handler returned, so a transaction opened here

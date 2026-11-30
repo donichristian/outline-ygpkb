@@ -1,4 +1,4 @@
-import { withAPIContext } from "@server/test/support";
+import { withContext } from "@server/test/support";
 import { buildTeam, buildUser } from "@server/test/factories";
 import type { User } from "@server/models";
 import AIChatMessage, {
@@ -23,7 +23,7 @@ describe("AIChatSession.findOwned", () => {
     const user = await buildUser();
     const session = await buildSession(user);
 
-    const found = await withAPIContext(user, (ctx) =>
+    const found = await withContext(user, (ctx) =>
       AIChatSession.findOwned(ctx, session.id, user)
     );
 
@@ -36,7 +36,7 @@ describe("AIChatSession.findOwned", () => {
     const other = await buildUser({ teamId: team.id });
     const session = await buildSession(owner);
 
-    const found = await withAPIContext(other, (ctx) =>
+    const found = await withContext(other, (ctx) =>
       AIChatSession.findOwned(ctx, session.id, other)
     );
 
@@ -48,7 +48,7 @@ describe("AIChatSession.findOwned", () => {
     const other = await buildUser();
     const session = await buildSession(owner);
 
-    const found = await withAPIContext(other, (ctx) =>
+    const found = await withContext(other, (ctx) =>
       AIChatSession.findOwned(ctx, session.id, other)
     );
 
@@ -58,7 +58,7 @@ describe("AIChatSession.findOwned", () => {
   it("returns null for an unknown id", async () => {
     const user = await buildUser();
 
-    const found = await withAPIContext(user, (ctx) =>
+    const found = await withContext(user, (ctx) =>
       AIChatSession.findOwned(
         ctx,
         "8b1b1b1b-1b1b-4b1b-8b1b-1b1b1b1b1b1b",

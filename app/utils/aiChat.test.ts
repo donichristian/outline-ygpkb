@@ -1,3 +1,4 @@
+import EDITOR_VERSION from "@shared/editor/version";
 import { client } from "~/utils/ApiClient";
 import {
   AiChatError,
@@ -274,7 +275,7 @@ describe("#createAiChatConnection", () => {
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("same-origin");
     expect(headers.get("x-csrf-token")).toBe("rotated-token");
-    expect(headers.get("x-editor-version")).toBe("17.0.0");
+    expect(headers.get("x-editor-version")).toBe(EDITOR_VERSION);
     expect(headers.get("Content-Type")).toBe("application/json");
   });
 

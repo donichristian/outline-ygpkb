@@ -8,8 +8,8 @@ import AIChatMessage, {
 } from "@server/models/AIChatMessage";
 import AIChatSession from "@server/models/AIChatSession";
 import { buildDocument, buildUser } from "@server/test/factories";
-import { getTestServer, withAPIContext } from "@server/test/support";
-import type { APIContext } from "@server/types";
+import { getTestServer, withContext } from "@server/test/support";
+import type { Context } from "@server/types";
 import { resolveUpstreamMessages, toUpstreamMessages } from "./ai";
 import * as T from "./schema";
 import { OutOfScopeRefusal } from "./scope";
@@ -105,7 +105,7 @@ function seedReadableDocument(
 /**
  * Creates a session owned by the given user and commits the supplied rows to it.
  * The rows are committed outside any transaction so a resolver reading within
- * `withAPIContext`'s own transaction can see them.
+ * `withContext`'s own transaction can see them.
  *
  * @param user the session owner.
  * @param rows the committed messages.
@@ -146,9 +146,9 @@ async function seedSession(
  * @returns the context to resolve with.
  */
 function chatCtx(
-  ctx: APIContext,
+  ctx: Context,
   body: T.AiChatSchemaReq["body"]
-): APIContext<T.AiChatSchemaReq> {
+): Context<T.AiChatSchemaReq> {
   return { ...ctx, input: { body, query: {} } };
 }
 
@@ -185,7 +185,7 @@ describe("resolveUpstreamMessages", () => {
       { role: AIChatMessageRole.Assistant, content: "It is in the docs." },
     ]);
 
-    const resolved = await withAPIContext(user, (ctx) =>
+    const resolved = await withContext(user, (ctx) =>
       resolveUpstreamMessages({
         user,
         ctx: chatCtx(ctx, {
@@ -212,7 +212,7 @@ describe("resolveUpstreamMessages", () => {
       { role: AIChatMessageRole.Assistant, content: "It is in the docs." },
     ]);
 
-    const resolved = await withAPIContext(user, (ctx) =>
+    const resolved = await withContext(user, (ctx) =>
       resolveUpstreamMessages({
         user,
         ctx: chatCtx(ctx, { sessionId: session.id }),
@@ -235,7 +235,7 @@ describe("resolveUpstreamMessages", () => {
       { role: "assistant" as const, content: "It is in the docs." },
     ];
 
-    const resolved = await withAPIContext(user, (ctx) =>
+    const resolved = await withContext(user, (ctx) =>
       resolveUpstreamMessages({ user, ctx: chatCtx(ctx, { messages }) })
     );
 
@@ -245,7 +245,7 @@ describe("resolveUpstreamMessages", () => {
   it("flattens AG-UI parts in the client array when there is no session", async () => {
     const user = await buildUser();
 
-    const resolved = await withAPIContext(user, (ctx) =>
+    const resolved = await withContext(user, (ctx) =>
       resolveUpstreamMessages({
         user,
         ctx: chatCtx(ctx, {
@@ -277,7 +277,7 @@ describe("resolveUpstreamMessages", () => {
     }));
     const session = await seedSession(user, rows);
 
-    const resolved = await withAPIContext(user, (ctx) =>
+    const resolved = await withContext(user, (ctx) =>
       resolveUpstreamMessages({
         user,
         ctx: chatCtx(ctx, { sessionId: session.id }),
@@ -298,7 +298,7 @@ describe("resolveUpstreamMessages", () => {
       { role: AIChatMessageRole.User, seq: 2, content: "second" },
     ]);
 
-    const resolved = await withAPIContext(user, (ctx) =>
+    const resolved = await withContext(user, (ctx) =>
       resolveUpstreamMessages({
         user,
         ctx: chatCtx(ctx, { sessionId: session.id }),
@@ -325,7 +325,7 @@ describe("resolveUpstreamMessages", () => {
       { role: AIChatMessageRole.User, content: "Please continue" },
     ]);
 
-    const resolved = await withAPIContext(user, (ctx) =>
+    const resolved = await withContext(user, (ctx) =>
       resolveUpstreamMessages({
         user,
         ctx: chatCtx(ctx, { sessionId: session.id }),
@@ -352,7 +352,7 @@ describe("resolveUpstreamMessages", () => {
     const findAll = vi.spyOn(AIChatMessage, "findAll");
 
     await expect(
-      withAPIContext(stranger, (ctx) =>
+      withContext(stranger, (ctx) =>
         resolveUpstreamMessages({
           user: stranger,
           ctx: chatCtx(ctx, { sessionId: session.id }),

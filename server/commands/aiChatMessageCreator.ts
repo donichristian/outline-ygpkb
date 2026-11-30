@@ -11,7 +11,7 @@ import {
   retryOnUniqueConstraintError,
   sequelize,
 } from "@server/storage/database";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 
 /** The column width of `ai_chat_sessions.title`. */
 const titleMaxLength = 255;
@@ -45,7 +45,7 @@ type Props = {
    * context outlives this write and must not be left pointing at a transaction
    * that has committed.
    */
-  ctx: APIContext;
+  ctx: Context;
 };
 
 /**
@@ -79,7 +79,7 @@ export default async function aiChatMessageCreator({
       // is long-lived and must not be mutated.
       const txCtx = createContext({
         user,
-        authType: ctx.state.auth?.type,
+        authType: ctx.auth?.type,
         ip: ctx.ip,
         transaction,
       });

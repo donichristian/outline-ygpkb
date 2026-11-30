@@ -15,21 +15,6 @@ export function cdnPath(path: string): string {
 }
 
 /**
- * Extracts the file name from a given url.
- *
- * @param url The url to extract the file name from.
- * @returns The file name.
- */
-export function fileNameFromUrl(url: string) {
-  try {
-    const parsed = new URL(url);
-    return parsed.pathname.split("/").pop();
-  } catch (_err) {
-    return;
-  }
-}
-
-/**
  * Returns true if the given string is a link to inside the application.
  *
  * @param url The url to check.
@@ -436,6 +421,16 @@ export function parseShareIdFromUrl(url: string): string | undefined {
  */
 export function getUrls(text: string) {
   return Array.from(text.match(/(?:https?):\/\/[^\s]+/gi) || []);
+}
+
+/**
+ * Determine if the given text includes something that looks like a URL.
+ *
+ * @param text the text to check.
+ * @returns true if the text contains a URL, false otherwise.
+ */
+export function containsUrl(text: string) {
+  return /(www\.|file:|http:|https:)[^\s]+[\w]/.test(text);
 }
 
 /**

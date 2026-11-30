@@ -10,12 +10,14 @@ import {
 import { authorize, can } from "@server/policies";
 import { AuthorizationError } from "@server/errors";
 import { presentNavigationNode, presentUser } from "@server/presenters";
+import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import AuthenticationHelper from "@shared/helpers/AuthenticationHelper";
 import {
   DEFAULT_CHUNK_LIMIT,
   MAX_CHUNK_LIMIT,
   readDocumentBody,
 } from "@server/commands/documentReader";
+import { TextHelper } from "@shared/utils/TextHelper";
 import { presentCollection } from "./collections";
 import { presentDocument } from "./documents";
 import { presentTemplate } from "./templates";
@@ -31,6 +33,35 @@ import {
 } from "../util";
 
 const SELF_TOKENS = new Set(["self", "me", "current_user"]);
+
+/**
+ * Returns one page of a long text. The page ends after a line break where
+ * possible so that a markdown line is not split between pages, and never
+ * splits a surrogate pair.
+ *
+ * @param text - the full text.
+ * @param range - the UTF-16 index to start from and the maximum number of code points to return.
+ * @returns the page text, and the next page offset and full text length if more text remains.
+ */
+function paginateText(
+  text: string,
+  { offset, limit }: { offset: number; limit: number }
+) {
+  // A code point is at most two UTF-16 units, so this slice holds a full page.
+  let page = TextHelper.truncate(text.slice(offset, offset + limit * 2), limit);
+  if (offset + page.length < text.length) {
+    const lineEnd = page.lastIndexOf("\n");
+    if (lineEnd > 0) {
+      page = page.slice(0, lineEnd + 1);
+    }
+  }
+  const end = offset + page.length;
+
+  return {
+    text: page,
+    ...(end < text.length && { nextOffset: end, textLength: text.length }),
+  };
+}
 
 /**
  * Extracts a resource identifier from a value that may be a URL or a plain ID.
@@ -106,7 +137,7 @@ export function fetchTool(server: McpServer, scopes: string[]) {
     {
       title: "Fetch",
       description:
-        'Fetches a document, collection, user, attachment, or template by type and ID. When fetching a collection the response includes the full hierarchical document tree. For users, "current_user" can be used as the ID to get the authenticated user. For attachments, the response includes a short-lived signed URL that can be used to download the file contents directly. For templates, the response includes the template body as markdown. For long documents, prefer `section` to read a single heading, or `offset`/`limit` to page through the body; large bodies are chunked and the metadata block reports `paging` with `total` and `hasMore`.',
+        'Fetches a document, collection, user, attachment, or template by type and ID. When fetching a collection the response includes the full hierarchical document tree. For users, "current_user" can be used as the ID to get the authenticated user. For attachments, the response includes a short-lived signed URL that can be used to download the file contents directly. For templates, the response includes the template body as markdown. For long documents, prefer `section` to read a single heading, or `offset`/`limit` to page through the body. Document and template text is returned in pages: when the response includes `nextOffset`, call fetch again with `offset` set to that value to read the next page, and the metadata block reports `paging` with `total` and `hasMore` for documents.',
       annotations: {
         destructiveHint: false,
         idempotentHint: true,
@@ -120,22 +151,22 @@ export function fetchTool(server: McpServer, scopes: string[]) {
           .describe(
             'The unique identifier or URL. For users, "current_user" returns the authenticated user.'
           ),
-        offset: z
+        offset: z.coerce
           .number()
           .int()
           .min(0)
-          .optional()
+          .default(0)
           .describe(
-            "Documents only. Character offset to start reading the body from. Use with `hasMore` from a previous response to read the next chunk of a long document."
+            "For documents and templates, the character offset to start reading text from. Use nextOffset from the previous response. Defaults to 0."
           ),
-        limit: z
+        limit: z.coerce
           .number()
           .int()
           .min(1)
           .max(MAX_CHUNK_LIMIT)
-          .optional()
+          .default(DEFAULT_CHUNK_LIMIT)
           .describe(
-            `Documents only. Maximum characters of the body to return (default ${DEFAULT_CHUNK_LIMIT}, max ${MAX_CHUNK_LIMIT}). Large documents are returned in chunks.`
+            `For documents and templates, the maximum number of text characters to return. Defaults to ${DEFAULT_CHUNK_LIMIT}, max ${MAX_CHUNK_LIMIT}.`
           ),
         section: z
           .string()
@@ -143,7 +174,7 @@ export function fetchTool(server: McpServer, scopes: string[]) {
           .describe(
             "Documents only. Return only the section whose heading contains this text (case-insensitive), from that heading down to the next heading of the same or higher level. Use for long structured documents instead of paging through the whole body."
           ),
-       }),
+      }),
     },
     withTracing(
       "fetch",
@@ -161,7 +192,7 @@ export function fetchTool(server: McpServer, scopes: string[]) {
 
             authorize(actor, "read", document);
 
-            const [{ ...attributes }, breadcrumb, shareUrl] =
+            const [{ text, ...attributes }, breadcrumb, shareUrl] =
               await Promise.all([
                 presentDocument(document, {
                   includeData: false,
@@ -173,28 +204,44 @@ export function fetchTool(server: McpServer, scopes: string[]) {
                 getPublicShareUrlForDocument(actor.team, document.id),
               ]);
 
+            const body = typeof text === "string" ? text : "";
             let content: string;
             let paging: Record<string, unknown> | undefined;
+            let textLength: number | undefined;
+            let nextOffset: number | undefined;
 
-            try {
-              ({ content, paging } = await readDocumentBody(document, {
-                section,
-                offset,
-                limit,
-              }));
-            } catch (e) {
-              // An unmatched section surfaces as the reader's validation
-              // error; anything else is unexpected and must propagate.
-              if (
-                e instanceof Error &&
-                "id" in e &&
-                (e as { id: string }).id === "validation_error"
-              ) {
-                return error(e);
+            if (section) {
+              try {
+                ({ content, paging } = await readDocumentBody(document, {
+                  section,
+                }));
+              } catch (e) {
+                // An unmatched section surfaces as the reader's validation
+                // error; anything else is unexpected and must propagate.
+                if (
+                  e instanceof Error &&
+                  "id" in e &&
+                  (e as { id: string }).id === "validation_error"
+                ) {
+                  return error(e);
+                }
+                throw e;
               }
-              throw e;
-            }
+            } else {
+              const page = paginateText(body, { offset, limit });
+              content = page.text;
+              textLength = page.textLength;
+              nextOffset = page.nextOffset;
 
+              if (nextOffset !== undefined || offset > 0) {
+                paging = {
+                  start: offset,
+                  end: offset + page.text.length,
+                  total: body.length,
+                  hasMore: nextOffset !== undefined,
+                };
+              }
+            }
             return {
               content: [
                 {
@@ -204,6 +251,8 @@ export function fetchTool(server: McpServer, scopes: string[]) {
                     ...(breadcrumb !== undefined && { breadcrumb }),
                     ...(shareUrl !== undefined && { shareUrl }),
                     ...(paging !== undefined && { paging }),
+                    textLength,
+                    nextOffset,
                   }),
                 },
                 {
@@ -239,7 +288,7 @@ export function fetchTool(server: McpServer, scopes: string[]) {
 
             return success([
               metadata,
-              (collection.documentStructure ?? []).map((node) =>
+              (await collection.structureFor(actor)).map((node) =>
                 presentNavigationNode(actor.team, node)
               ),
             ]);
@@ -289,16 +338,27 @@ export function fetchTool(server: McpServer, scopes: string[]) {
 
             authorize(actor, "read", template);
 
-            const { text, ...attributes } = await presentTemplate(template);
+            const page = paginateText(
+              template.content
+                ? await DocumentHelper.toMarkdown(template.content, {
+                    includeTitle: false,
+                  })
+                : "",
+              { offset, limit }
+            );
             return {
               content: [
                 {
                   type: "text" as const,
-                  text: JSON.stringify(pathToUrl(actor.team, attributes)),
+                  text: JSON.stringify({
+                    ...pathToUrl(actor.team, presentTemplate(template)),
+                    textLength: page.textLength,
+                    nextOffset: page.nextOffset,
+                  }),
                 },
                 {
                   type: "text" as const,
-                  text,
+                  text: page.text,
                 },
               ],
             } satisfies CallToolResult;
