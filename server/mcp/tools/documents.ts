@@ -737,7 +737,7 @@ export function documentTools(server: McpServer, scopes: string[]) {
               input.editMode === TextEditMode.Replace) &&
             input.findText
           ) {
-            throw ValidationError(
+            return error(
               'findText cannot be used with replace editMode. Use editMode "patch" instead.'
             );
           }
@@ -747,22 +747,18 @@ export function documentTools(server: McpServer, scopes: string[]) {
               input.editMode === TextEditMode.Prepend) &&
             !input.text
           ) {
-            throw ValidationError(
+            return error(
               "text is required when using append, prepend, or editMode"
             );
           }
 
           if (input.editMode === TextEditMode.Patch) {
             if (input.text === undefined) {
-              throw ValidationError(
-                "text is required when using patch editMode"
-              );
+              return error("text is required when using patch editMode");
             }
 
             if (!input.findText) {
-              throw ValidationError(
-                "findText is required when using patch editMode"
-              );
+              return error("findText is required when using patch editMode");
             }
           }
 
