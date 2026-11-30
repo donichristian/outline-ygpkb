@@ -1301,7 +1301,6 @@ describe("POST /api/ai.chat citation-miss measurement", () => {
       );
     }
 
-    void middleware.onChunk?.(
     await middleware.onChunk?.(
       {} as never,
       {
