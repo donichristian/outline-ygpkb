@@ -1613,6 +1613,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@cfworker/json-schema@npm:^4.1.1":
+  version: 4.1.6
+  resolution: "@cfworker/json-schema@npm:4.1.6"
+  checksum: 10c0/24cb356b5dd4ca1d98951b5f6946072f20dca568c5661e29952d919d402597d39f02d7ee2e9e7d824e2804dcf0586d756e0ff2319167bfdfc0e5d47bc8e41256
+  languageName: node
+  linkType: hard
+
 "@colors/colors@npm:1.6.0, @colors/colors@npm:^1.6.0":
   version: 1.6.0
   resolution: "@colors/colors@npm:1.6.0"
@@ -6048,75 +6055,56 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tanstack/ai-client@npm:0.39.3, @tanstack/ai-client@npm:^0.39.3":
-  version: 0.39.3
-  resolution: "@tanstack/ai-client@npm:0.39.3"
+"@tanstack/ai-client@npm:1.0.1":
+  version: 1.0.1
+  resolution: "@tanstack/ai-client@npm:1.0.1"
   dependencies:
-    "@tanstack/ai": "npm:^0.69.0"
-    "@tanstack/ai-event-client": "npm:^0.13.1"
-    "@tanstack/ai-utils": "npm:^0.4.2"
-  checksum: 10c0/557f15ee238158593970b835854f3c24c8116b1d270e8d61211ede1e69584ab89d80d8496a2c806ac0fb9580edb49cb21f210e09a6e71f7f4c33a25001ac0d03
+    "@tanstack/ai": "npm:^1.0.1"
+    "@tanstack/ai-event-client": "npm:^1.0.0"
+    "@tanstack/ai-utils": "npm:^1.0.0"
+    "@tanstack/store": "npm:^0.11.1"
+  checksum: 10c0/872828ac191ed3545c37533c2f279b565a6c9bf639c13ccf32462b50f1909d49088f99532ec485bbe1c08a848af15e8db49801473f015b5fa0b8547e3bc52c2b
   languageName: node
   linkType: hard
 
-"@tanstack/ai-event-client@npm:^0.13.1":
-  version: 0.13.1
-  resolution: "@tanstack/ai-event-client@npm:0.13.1"
+"@tanstack/ai-event-client@npm:^1.0.0":
+  version: 1.1.0
+  resolution: "@tanstack/ai-event-client@npm:1.1.0"
   dependencies:
     "@tanstack/devtools-event-client": "npm:^0.4.1"
-  checksum: 10c0/d3318062b6602d10bfb822ad9279cf8364eb1aea2e4cb0f56fcab67c1f546d8cb36063aa46e01644fbaef6405a8a7efbc747e0a78abba2e7b06da4868f28a076
+  checksum: 10c0/6e0b17a0bf16a57474e2ebc8c948cf56cbf473549b43514b92d52253e78aadd44ec8f269713fb1905f72ea5a05b266cb37077f320f65a4d9f35dee3a2a0e7961
   languageName: node
   linkType: hard
 
-"@tanstack/ai-openai@npm:0.30.0":
-  version: 0.30.0
-  resolution: "@tanstack/ai-openai@npm:0.30.0"
+"@tanstack/ai-openai@npm:1.0.1":
+  version: 1.0.1
+  resolution: "@tanstack/ai-openai@npm:1.0.1"
   dependencies:
-    "@tanstack/ai-utils": "npm:^0.4.2"
-    "@tanstack/openai-base": "npm:^0.14.0"
+    "@tanstack/ai-utils": "npm:^1.0.0"
+    "@tanstack/openai-base": "npm:^1.0.0"
     openai: "npm:^7.30.0"
   peerDependencies:
-    "@tanstack/ai": ^0.69.0
-  checksum: 10c0/ef3d94c1c42edba2733e4c4de9ee98b336d14db7e21e76464f77a20f84f0d113b3ed64c1f51f03594976ab6d763c17da7096f775afc449faec7b3aaa3e06e446
+    "@tanstack/ai": ^1.0.1
+  checksum: 10c0/2b1b4ab6ba313b9760d4d80dbe67b965ea63404db874fd79f538e4d895dfe667eb79d182cb1a04f4ee771d51344336b7dddd4038db80e5246e72ca624d94d29b
   languageName: node
   linkType: hard
 
-"@tanstack/ai-react@npm:0.30.4":
-  version: 0.30.4
-  resolution: "@tanstack/ai-react@npm:0.30.4"
-  dependencies:
-    "@tanstack/ai-client": "npm:^0.39.3"
-    "@tanstack/markdown": "npm:^0.0.13"
-  peerDependencies:
-    "@mcp-ui/client": ^7
-    "@tanstack/ai": ^0.69.0
-    "@types/react": ">=18.0.0"
-    react: ">=18.0.0"
-    react-dom: ">=18.0.0"
-  peerDependenciesMeta:
-    "@mcp-ui/client":
-      optional: true
-    react-dom:
-      optional: true
-  checksum: 10c0/5bc0bade757bdf6643a24f8cfd87768af074f696da36be93488c07ee941d56539df4f4aa4fe571a18056384d8995d765e09f72d99d6d25a726244a4d5e22ceea
+"@tanstack/ai-utils@npm:^1.0.0, @tanstack/ai-utils@npm:^1.1.0":
+  version: 1.1.0
+  resolution: "@tanstack/ai-utils@npm:1.1.0"
+  checksum: 10c0/6423f8fef8c9342c387f974cc8a9dd9a90918ed237e1792c9fcd2ee4be86751cee545d3cd5a94b9a3fca73228c33a8ed61bc2cba956670255c8a1d5e2ff64da3
   languageName: node
   linkType: hard
 
-"@tanstack/ai-utils@npm:^0.4.2":
-  version: 0.4.2
-  resolution: "@tanstack/ai-utils@npm:0.4.2"
-  checksum: 10c0/a9a6e351f5ef96b6eaec83fedaaeb20858f05a45c1b2c5c68189ca3c9cf07027ef7aa1807cd5c081b8cd4346d872f37ad0884621dc2dfd984733ba3246a0600d
-  languageName: node
-  linkType: hard
-
-"@tanstack/ai@npm:0.69.0, @tanstack/ai@npm:^0.69.0":
-  version: 0.69.0
-  resolution: "@tanstack/ai@npm:0.69.0"
+"@tanstack/ai@npm:1.0.1":
+  version: 1.0.1
+  resolution: "@tanstack/ai@npm:1.0.1"
   dependencies:
     "@ag-ui/core": "npm:1.0.0"
+    "@cfworker/json-schema": "npm:^4.1.1"
     "@standard-schema/spec": "npm:^1.1.0"
-    "@tanstack/ai-event-client": "npm:^0.13.1"
-    "@tanstack/ai-utils": "npm:^0.4.2"
+    "@tanstack/ai-event-client": "npm:^1.0.0"
+    "@tanstack/ai-utils": "npm:^1.0.0"
     fast-json-patch: "npm:^3.1.1"
     partial-json: "npm:^0.1.7"
   peerDependencies:
@@ -6124,7 +6112,7 @@ __metadata:
   peerDependenciesMeta:
     "@opentelemetry/api":
       optional: true
-  checksum: 10c0/3ed2bf5de56934ac97dede9d240ba815abc3c71c5de1478309f2cf646218440dc7c79ad6f835116980a06603737dd9fc327c906611634b50bc9e17144ee5cdbd
+  checksum: 10c0/f47d18b8f9288c3e7db0f09d066b0debc18f766073bfb34e59f5f48fe3904dd7615a9fae1e854fc8475b1edd48b4f0714c1425e7f95368709733c0a1f11458cc
   languageName: node
   linkType: hard
 
@@ -6137,30 +6125,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tanstack/markdown@npm:^0.0.13":
-  version: 0.0.13
-  resolution: "@tanstack/markdown@npm:0.0.13"
-  peerDependencies:
-    octane: ">=0.1.12"
-    react: ">=18"
-  peerDependenciesMeta:
-    octane:
-      optional: true
-    react:
-      optional: true
-  checksum: 10c0/56a9bc68abc35e9b78f28e43fef270ca15cef636292ccb755d431d2649b731fa2ab667c4ab3ce4e74c3bd3333bc18d7b5e75dec6963129ad4d24807fdc537a61
-  languageName: node
-  linkType: hard
-
-"@tanstack/openai-base@npm:^0.14.0":
-  version: 0.14.0
-  resolution: "@tanstack/openai-base@npm:0.14.0"
+"@tanstack/openai-base@npm:^1.0.0":
+  version: 1.1.0
+  resolution: "@tanstack/openai-base@npm:1.1.0"
   dependencies:
-    "@tanstack/ai-utils": "npm:^0.4.2"
+    "@tanstack/ai-utils": "npm:^1.1.0"
     openai: "npm:^7.30.0"
   peerDependencies:
-    "@tanstack/ai": ^0.69.0
-  checksum: 10c0/1e9557918e84a50265d7965e2fdcb2bc7b4a9e6ec5f14e617b85d038175f515edf08d6edc924b96f420d629f558befe6a326f07d571a1e65e058eb8987404ab1
+    "@tanstack/ai": ^1.7.0
+  checksum: 10c0/d09f73155a59021f96b23e67fc8330515cc89f6552c5fc1244194f95c885bb21d1e44a4178b44942b3bad458d40a2ecc43f275bef99a0e0fdf1d3bab0401888a
   languageName: node
   linkType: hard
 
@@ -6185,6 +6158,13 @@ __metadata:
     react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
     react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
   checksum: 10c0/82c4667e17476769ac87f0e5c6deb6180dbbd364cf4a8dce3c1a58ec9699bbb40ef51cf18232d322c53dd001e4bff090ba1b7981c7723e49aa8e3bc6a27562b7
+  languageName: node
+  linkType: hard
+
+"@tanstack/store@npm:^0.11.1":
+  version: 0.11.3
+  resolution: "@tanstack/store@npm:0.11.3"
+  checksum: 10c0/4a3ca3c4e3b4eb93b9683cb154ac8f51fbd18cef5a8e30b1f246bbf8e3a44d8f2918f7e844d5e62a6c814b0a2ef9d4e97abff232f55445a41c618aca371984db
   languageName: node
   linkType: hard
 
@@ -14173,10 +14153,9 @@ __metadata:
     "@socket.io/redis-adapter": "npm:^8.3.0"
     "@swc/cli": "npm:^0.8.2"
     "@swc/core": "npm:^1.16.22"
-    "@tanstack/ai": "npm:0.69.0"
-    "@tanstack/ai-client": "npm:0.39.3"
-    "@tanstack/ai-openai": "npm:0.30.0"
-    "@tanstack/ai-react": "npm:0.30.4"
+    "@tanstack/ai": "npm:1.0.1"
+    "@tanstack/ai-client": "npm:1.0.1"
+    "@tanstack/ai-openai": "npm:1.0.1"
     "@tanstack/react-table": "npm:^8.21.3"
     "@tanstack/react-virtual": "npm:^3.14.28"
     "@types/cookie": "npm:0.6.0"
