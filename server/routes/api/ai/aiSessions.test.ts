@@ -11,8 +11,8 @@ import {
   AIChatMessageStatus,
 } from "@server/models/AIChatMessage";
 import { buildUser } from "@server/test/factories";
-import { getTestServer, withAPIContext } from "@server/test/support";
-import type { APIContext } from "@server/types";
+import { getTestServer, withContext } from "@server/test/support";
+import type { Context } from "@server/types";
 
 const server = getTestServer();
 
@@ -65,7 +65,7 @@ async function configureAiChat(team: User["team"]) {
  * @returns the created session.
  */
 function buildSession(user: User) {
-  return withAPIContext(user, (ctx) => aiChatSessionCreator({ user, ctx }));
+  return withContext(user, (ctx) => aiChatSessionCreator({ user, ctx }));
 }
 
 /**
@@ -75,11 +75,11 @@ function buildSession(user: User) {
  * @param user the session owner.
  * @returns the context.
  */
-function streamingCtx(user: User): APIContext {
+function streamingCtx(user: User): Context {
   return {
     ...createContext({ user }),
     request: { ip: "127.0.0.1" },
-  } as APIContext;
+  } as Context;
 }
 
 /**

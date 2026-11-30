@@ -33,7 +33,8 @@ import { ActionContextProvider } from "./hooks/useActionContext";
 // Load plugins as soon as possible
 void PluginManager.loadPlugins();
 
-initI18n(env.DEFAULT_LANGUAGE);
+// Start with the language of the stored user to prevent a second fetch.
+initI18n(stores.auth.user?.language ?? env.DEFAULT_LANGUAGE);
 
 // Register ahead of rendering so the capture-phase listeners run before any
 // React-mounted listener, such as kbar's Enter handler.
@@ -108,20 +109,6 @@ if (element) {
     element.__reactRoot.render(<App />);
   });
 }
-
-window.addEventListener("load", async () => {
-  // installation does not use Google Analytics, or tracking is blocked on client
-  // no point loading the rest of the analytics bundles
-  if (!env.GOOGLE_ANALYTICS_ID || !window.ga) {
-    return;
-  }
-  await import("~/utils/autotrack");
-  window.ga("require", "outboundLinkTracker");
-  window.ga("require", "urlChangeTracker");
-  window.ga("require", "eventTracker", {
-    attributePrefix: "data-",
-  });
-});
 
 // Skip registration on public share views, anonymous visitors gain nothing
 // from having the app precached.

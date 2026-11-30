@@ -10,7 +10,7 @@ import validate from "@server/middlewares/validate";
 import { AIChatMessage, AIChatSession } from "@server/models";
 import { authorize } from "@server/policies";
 import { presentAIChatMessage, presentAIChatSession } from "@server/presenters";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { assertAiChatEnabled } from "./enabled";
 import * as T from "./schema";
@@ -34,8 +34,8 @@ router.post(
   rateLimiter(RateLimiterStrategy.TwentyFivePerMinute),
   validate(T.AiSessionsCreateSchema),
   transaction(),
-  async (ctx: APIContext<T.AiSessionsCreateReq>) => {
-    const { user } = ctx.state.auth;
+  async (ctx: Context<T.AiSessionsCreateReq>) => {
+    const { user } = ctx.auth;
     assertAiChatEnabled(user);
 
     const { title } = ctx.input.body;
@@ -53,8 +53,8 @@ router.post(
   // IP-scoped, see above.
   rateLimiter(RateLimiterStrategy.OneHundredPerMinute),
   validate(T.AiSessionsListSchema),
-  async (ctx: APIContext<T.AiSessionsListReq>) => {
-    const { user } = ctx.state.auth;
+  async (ctx: Context<T.AiSessionsListReq>) => {
+    const { user } = ctx.auth;
     assertAiChatEnabled(user);
 
     // The where clause is the authorization: it matches the index prefix
@@ -83,8 +83,8 @@ router.post(
   rateLimiter(RateLimiterStrategy.TwentyFivePerMinute),
   validate(T.AiSessionsDeleteSchema),
   transaction(),
-  async (ctx: APIContext<T.AiSessionsDeleteReq>) => {
-    const { user } = ctx.state.auth;
+  async (ctx: Context<T.AiSessionsDeleteReq>) => {
+    const { user } = ctx.auth;
     assertAiChatEnabled(user);
 
     const { id } = ctx.input.body;
@@ -113,8 +113,8 @@ router.post(
   // IP-scoped, see above.
   rateLimiter(RateLimiterStrategy.OneHundredPerMinute),
   validate(T.AiMessagesListSchema),
-  async (ctx: APIContext<T.AiMessagesListReq>) => {
-    const { user } = ctx.state.auth;
+  async (ctx: Context<T.AiMessagesListReq>) => {
+    const { user } = ctx.auth;
     assertAiChatEnabled(user);
 
     const { sessionId, beforeSeq } = ctx.input.body;
