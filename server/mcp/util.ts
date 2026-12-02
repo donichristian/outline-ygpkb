@@ -3,10 +3,11 @@ import { z } from "zod";
 import { errToString } from "@shared/utils/error";
 import env from "@server/env";
 import { Collection, Share, type Team, type User } from "@server/models";
+import Logger from "@server/logging/Logger";
 import { addTags } from "@server/logging/tracer";
 import { traceFunction } from "@server/logging/tracing";
 import { can } from "@server/policies";
-import { type APIContext, AuthenticationType } from "@server/types";
+import { type Context, AuthenticationType } from "@server/types";
 import type { NavigationNode } from "@shared/types";
 
 interface McpContext {
@@ -24,11 +25,11 @@ export function getActorFromContext(context: McpContext) {
 }
 
 /**
- * Constructs a minimal APIContext from the MCP request context for use with
+ * Constructs a minimal Context from the MCP request context for use with
  * server commands that require a Koa-style context.
  *
  * @param context - the MCP request context.
- * @returns a partial APIContext suitable for command functions.
+ * @returns a partial Context suitable for command functions.
  */
 export function buildAPIContext(context: McpContext) {
   const user = context.http?.authInfo?.extra?.user as User;
@@ -42,11 +43,11 @@ export function buildAPIContext(context: McpContext) {
   };
 
   return {
-    state: { auth },
-    context: { auth, ip },
+    auth,
+    ip,
     request: { secure: env.URL.startsWith("https://") },
     cookies: { get: () => undefined, set: () => undefined },
-  } as unknown as APIContext;
+  } as unknown as Context;
 }
 
 /**
@@ -68,6 +69,11 @@ export function optionalString() {
 
 /** The URI of the MCP resource that lists the available named icons. */
 export const iconNamesResourceUri = "outline://icons";
+
+/** Stable error code returned to MCP clients in place of internal error text. */
+export const toolErrorCode = "tool_error";
+
+const toolErrorMessage = `${toolErrorCode}: The tool could not complete the request.`;
 
 /**
  * Helper function to format successful MCP tool responses.
@@ -98,10 +104,22 @@ export function success<T>(data: T | T[]): CallToolResult {
 /**
  * Helper function to format error MCP tool responses.
  *
- * @param message - the error message or error to include in the response.
+ * Error instances can carry infrastructure detail (SQL, paths, stack
+ * fragments), so they are logged in full and replaced with a stable code.
+ * Authored strings are safe to return to the client unchanged.
+ *
+ * @param err - the error message or error to include in the response.
  * @returns a formatted error response object for MCP tools.
  */
 export function error(err: unknown): CallToolResult {
+  if (err instanceof Error) {
+    Logger.error("MCP tool failed", err);
+    return {
+      content: [{ type: "text" as const, text: toolErrorMessage }],
+      isError: true,
+    };
+  }
+
   const message = errToString(err);
 
   return {
@@ -138,7 +156,14 @@ export function withTracing<F extends (...args: any[]) => any>(
         "request.teamId": user.teamId,
       });
     }
-    return handler.apply(this, args);
+    try {
+      const result = handler.apply(this, args);
+      return result instanceof Promise
+        ? result.catch((err: unknown) => error(err))
+        : result;
+    } catch (err) {
+      return error(err);
+    }
   } as F);
 }
 /* oxlint-enable @typescript-eslint/no-explicit-any */
@@ -281,23 +306,22 @@ export async function getDocumentBreadcrumb(
     return undefined;
   }
 
-  const structure = await collection.getCachedDocumentStructure();
+  const structure = await collection.structureFor(user);
   return buildBreadcrumb(document.id, structure, collection.name);
 }
 
 /**
  * Resolves breadcrumb strings for a batch of documents in a single pass.
- * Loads all referenced collections (with the user's memberships) in one
- * query, filters by collection-level read access, then loads each
- * collection's cached documentStructure once.
+ * Loads the referenced collections that the user can read in one query, then
+ * loads each collection's cached documentStructure once.
  *
+ * @param ctx - the context with the user performing the action.
  * @param documents - the documents to build breadcrumbs for.
- * @param user - the user performing the action, used to authorize collection access.
  * @returns a map from document ID to breadcrumb string.
  */
 export async function getBreadcrumbsForDocuments(
-  documents: { id: string; collectionId?: string | null }[],
-  user: User
+  ctx: Context,
+  documents: { id: string; collectionId?: string | null }[]
 ): Promise<Map<string, string>> {
   const breadcrumbs = new Map<string, string>();
 
@@ -312,28 +336,22 @@ export async function getBreadcrumbsForDocuments(
     return breadcrumbs;
   }
 
-  const collections = await Collection.scope([
-    "defaultScope",
-    { method: ["withMembership", user.id] },
-  ]).findAll({
+  const collections = await Collection.findAllWithCtx(ctx, {
     where: { id: collectionIds },
   });
 
   // Each collection's structure is resolved once, concurrently, and walked
   // once — the same collection is typically shared by many of the documents.
-  const readable = collections.filter((collection) =>
-    can(user, "read", collection)
-  );
   const byCollection = new Map(
     await Promise.all(
-      readable.map(
+      collections.map(
         async (collection) =>
           [
             collection.id,
             {
               name: collection.name,
               breadcrumbs: buildBreadcrumbMap(
-                await collection.getCachedDocumentStructure(),
+                await collection.structureFor(ctx.auth.user),
                 collection.name
               ),
             },

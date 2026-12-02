@@ -35,6 +35,7 @@ import {
   enterInCode,
   backspaceInCode,
   deleteInCode,
+  arrowLeftInCode,
   splitCodeBlockOnTripleBackticks,
 } from "../commands/codeFence";
 import { selectAll } from "../commands/selectAll";
@@ -62,6 +63,7 @@ import {
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
 import { getMarkRange } from "../queries/getMarkRange";
 import { isInCode } from "../queries/isInCode";
+import { getEventTargetElement } from "../lib/eventTarget";
 import { CodeFenceView } from "./CodeFenceView";
 import Node from "./Node";
 
@@ -376,38 +378,45 @@ export default class CodeFence extends Node<CodeFenceOptions> {
         }
         return true;
       },
-      copyToClipboard: (): Command => (state, dispatch) => {
-        const codeBlock = findParentNode(isCode)(state.selection);
+      copyToClipboard:
+        (attrs?: { pos?: number }): Command =>
+        (state, dispatch) => {
+          const node =
+            attrs?.pos !== undefined ? state.doc.nodeAt(attrs.pos) : null;
+          const codeBlock =
+            node && isCode(node)
+              ? node
+              : findParentNode(isCode)(state.selection)?.node;
 
-        if (codeBlock) {
-          copy(codeBlock.node.textContent);
-          this.editor.props.onNotice?.(t("Copied to clipboard"));
-          return true;
-        }
+          if (codeBlock) {
+            copy(codeBlock.textContent);
+            this.editor.props.onNotice?.(t("Copied to clipboard"));
+            return true;
+          }
 
-        const { doc, tr } = state;
-        const range =
-          getMarkRange(
-            doc.resolve(state.selection.from),
-            this.editor.schema.marks.code_inline
-          ) ||
-          getMarkRange(
-            doc.resolve(state.selection.to),
-            this.editor.schema.marks.code_inline
-          );
+          const { doc, tr } = state;
+          const range =
+            getMarkRange(
+              doc.resolve(state.selection.from),
+              this.editor.schema.marks.code_inline
+            ) ||
+            getMarkRange(
+              doc.resolve(state.selection.to),
+              this.editor.schema.marks.code_inline
+            );
 
-        if (range) {
-          const $end = doc.resolve(range.to);
-          tr.setSelection(new TextSelection($end, $end));
-          dispatch?.(tr);
+          if (range) {
+            const $end = doc.resolve(range.to);
+            tr.setSelection(new TextSelection($end, $end));
+            dispatch?.(tr);
 
-          copy(tr.doc.textBetween(state.selection.from, state.selection.to));
-          this.editor.props.onNotice?.(t("Copied to clipboard"));
-          return true;
-        }
+            copy(tr.doc.textBetween(state.selection.from, state.selection.to));
+            this.editor.props.onNotice?.(t("Copied to clipboard"));
+            return true;
+          }
 
-        return false;
-      },
+          return false;
+        },
     };
   }
 
@@ -425,6 +434,7 @@ export default class CodeFence extends Node<CodeFenceOptions> {
       Enter: enterInCode,
       Backspace: chainCommands(backspaceInCode, backspaceToParagraph(type)),
       Delete: deleteInCode,
+      ArrowLeft: arrowLeftInCode,
       "Shift-Enter": newlineInCode,
       "Mod-a": selectAll(type),
       "Mod-]": indentInCode,
@@ -609,8 +619,7 @@ export default class CodeFence extends Node<CodeFenceOptions> {
         props: {
           handleDOMEvents: {
             mousedown: (view: EditorView, event: MouseEvent) => {
-              const target = event.target as HTMLElement;
-              const button = target.closest(
+              const button = getEventTargetElement(event)?.closest(
                 `.${EditorStyleHelper.codeBlockToggle}`
               );
               if (!button) {

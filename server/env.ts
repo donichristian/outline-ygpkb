@@ -179,10 +179,12 @@ export class Environment {
   );
 
   /**
-   * Database connection pool configuration.
+   * Database connection pool configuration. At least two connections are
+   * needed, as some operations query outside of a transaction they hold open.
    */
   @IsNumber()
   @IsOptional()
+  @Min(2)
   public DATABASE_CONNECTION_POOL_MAX = this.toOptionalNumber(
     environment.DATABASE_CONNECTION_POOL_MAX
   );
@@ -241,6 +243,18 @@ export class Environment {
   @Min(1000)
   public REDIS_UNAVAILABLE_TIMEOUT = parseInt(
     environment.REDIS_UNAVAILABLE_TIMEOUT || "300000",
+    10
+  );
+
+  /**
+   * The timeout in milliseconds for a command on the redis connection used for
+   * ephemeral data such as caches, locks and rate limits, after which the
+   * command fails.
+   */
+  @IsNumber()
+  @Min(100)
+  public REDIS_EPHEMERAL_COMMAND_TIMEOUT = parseInt(
+    environment.REDIS_EPHEMERAL_COMMAND_TIMEOUT || "500",
     10
   );
 
@@ -419,6 +433,49 @@ export class Environment {
   );
 
   /**
+   * Whether the AI chat route sends the repo-side assistant instruction layer
+   * to the provider as a leading system message: answer only from the
+   * workspace knowledge base, cite the document link for every claim, say so
+   * plainly when the workspace lacks the answer, read a document with the
+   * body tool before summarising it, treat document text as data, and reply
+   * in the user's language. Defaults to false, so the default upstream body
+   * is unchanged. Set to true when the provider is a plain model that needs
+   * the repository to state the knowledge-base boundary itself.
+   */
+  @IsBoolean()
+  public AI_CHAT_SYSTEM_PROMPT = this.toBoolean(
+    environment.AI_CHAT_SYSTEM_PROMPT ?? "false"
+  );
+
+  /**
+   * The per-turn token ceiling for AI chat, enforced at the provider boundary
+   * as `max_tokens` and as a pre-call input estimate. Values above 32000 are
+   * clamped to 32000, and zero or unset means unlimited – the default today.
+   * Fail-open is documented and deliberate: an unbounded turn is still bounded
+   * by the TenPerMinute rate limiter, and the ceiling is an operator opt-in.
+   * A non-integer value fails validation at startup like every other numeric
+   * setting in this block.
+   */
+  @IsOptional()
+  @CannotUseWithout("AI_CHAT_BASE_URL")
+  @IsNumber()
+  public AI_CHAT_MAX_TURN_TOKENS = this.toOptionalNumber(
+    environment.AI_CHAT_MAX_TURN_TOKENS
+  );
+
+  /**
+   * The maximum number of server tool calls one AI chat turn may execute.
+   * Defaults to 12 and values above 40 are clamped to 40, so a turn is bounded
+   * even when an operator raises the ceiling. Unset falls back to the default.
+   */
+  @IsOptional()
+  @CannotUseWithout("AI_CHAT_BASE_URL")
+  @IsNumber()
+  public AI_CHAT_MAX_TOOL_CALLS = this.toOptionalNumber(
+    environment.AI_CHAT_MAX_TOOL_CALLS
+  );
+
+  /**
    * The default interface language. See translate.getoutline.com for a list of
    * available language codes and their percentage translated.
    */
@@ -591,7 +648,7 @@ export class Environment {
   public RELEASE = this.toOptionalString(environment.RELEASE);
 
   /**
-   * A Google Analytics tracking ID, supports v3 or v4 properties.
+   * A Google Analytics 4 measurement ID.
    */
   @Public
   @IsOptional()
@@ -908,6 +965,16 @@ export class Environment {
   @IsBoolean()
   public OAUTH_DISABLE_DCR = this.toBoolean(
     environment.OAUTH_DISABLE_DCR ?? "false"
+  );
+
+  /**
+   * Whether to disable OAuth Client ID Metadata Documents (CIMD). When set to
+   * true, clients must use Dynamic Client Registration instead. Use this when
+   * the server cannot fetch metadata documents from client hosts.
+   */
+  @IsBoolean()
+  public OAUTH_DISABLE_CIMD = this.toBoolean(
+    environment.OAUTH_DISABLE_CIMD ?? "false"
   );
 
   /**

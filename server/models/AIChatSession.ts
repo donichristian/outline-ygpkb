@@ -1,4 +1,4 @@
-import type { Context } from "koa";
+import type { Context as KoaContext } from "koa";
 import type { InferAttributes, InferCreationAttributes } from "sequelize";
 import {
   BelongsTo,
@@ -8,7 +8,7 @@ import {
   HasMany,
   Table,
 } from "sequelize-typescript";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 import AIChatMessage from "./AIChatMessage";
 import Team from "./Team";
 import User from "./User";
@@ -38,7 +38,7 @@ class AIChatSession extends IdModel<
    * @returns the session, or null when no row matches.
    */
   public static async findOwned(
-    ctx: Context | APIContext,
+    ctx: KoaContext | Context,
     id: string,
     user: User
   ): Promise<AIChatSession | null> {
@@ -48,7 +48,7 @@ class AIChatSession extends IdModel<
         userId: user.id,
         teamId: user.teamId,
       },
-      transaction: ctx.state.transaction,
+      transaction: ctx.transaction,
     });
   }
 

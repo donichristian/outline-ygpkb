@@ -1,8 +1,11 @@
+import { addDays, differenceInCalendarDays } from "date-fns";
 import queryString from "query-string";
+import type { MockInstance } from "vitest";
+import { vi } from "vitest";
 import { randomString } from "@shared/random";
-import { CollectionPermission } from "@shared/types";
+import { CollectionPermission, Plan, TeamPreference } from "@shared/types";
 import { createContext } from "@server/context";
-import { UserMembership, Share, ShareSubscription } from "@server/models";
+import { UserMembership, Share, ShareSubscription, Team } from "@server/models";
 import {
   buildUser,
   buildDocument,
@@ -14,7 +17,7 @@ import {
   buildTeam,
 } from "@server/test/factories";
 
-import { getTestServer, withAPIContext } from "@server/test/support";
+import { getTestServer, withContext } from "@server/test/support";
 
 const server = getTestServer();
 
@@ -54,6 +57,24 @@ describe("#shares.list", () => {
     expect(body.data.length).toEqual(1);
     expect(body.data[0].id).toEqual(share.id);
     expect(body.data[0].documentTitle).toBe(document.title);
+  });
+
+  it("should return the update policy for document shares", async () => {
+    const admin = await buildAdmin();
+    const document = await buildDocument({
+      userId: admin.id,
+      teamId: admin.teamId,
+    });
+    const share = await buildShare({
+      documentId: document.id,
+      teamId: admin.teamId,
+      userId: admin.id,
+    });
+    const res = await server.post("/api/shares.list", admin);
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.policies[0].id).toEqual(share.id);
+    expect(body.policies[0].abilities.update).toBeTruthy();
   });
 
   it("should allow filtering by document title", async () => {
@@ -153,7 +174,7 @@ describe("#shares.list", () => {
       teamId: user.teamId,
       userId: user.id,
     });
-    await withAPIContext(user, (ctx) => document.destroyWithCtx(ctx));
+    await withContext(user, (ctx) => document.destroyWithCtx(ctx));
     const res = await server.post("/api/shares.list", user);
     const body = await res.json();
     expect(res.status).toEqual(200);
@@ -223,6 +244,57 @@ describe("#shares.list", () => {
     const body = await res.json();
     expect(res.status).toEqual(200);
     expect(body.data.length).toEqual(0);
+  });
+
+  it("should return shares of draft documents the user can see", async () => {
+    const team = await buildTeam();
+    const admin = await buildAdmin({ teamId: team.id });
+    const user = await buildUser({ teamId: team.id });
+    const other = await buildUser({ teamId: team.id });
+    const filedDraft = await buildDraftDocument({
+      userId: user.id,
+      teamId: team.id,
+    });
+    const unfiledDraft = await buildDraftDocument({
+      userId: user.id,
+      teamId: team.id,
+      collectionId: null,
+    });
+    const otherDraft = await buildDraftDocument({
+      userId: other.id,
+      teamId: team.id,
+      collectionId: null,
+    });
+    const filedShare = await buildShare({
+      documentId: filedDraft.id,
+      teamId: team.id,
+      userId: user.id,
+    });
+    const unfiledShare = await buildShare({
+      documentId: unfiledDraft.id,
+      teamId: team.id,
+      userId: user.id,
+    });
+    const otherShare = await buildShare({
+      documentId: otherDraft.id,
+      teamId: team.id,
+      userId: user.id,
+    });
+
+    const res = await server.post("/api/shares.list", user);
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data.map((s: { id: string }) => s.id).sort()).toEqual(
+      [filedShare.id, unfiledShare.id].sort()
+    );
+
+    const adminRes = await server.post("/api/shares.list", admin);
+    const adminBody = await adminRes.json();
+    expect(adminRes.status).toEqual(200);
+    expect(adminBody.pagination.total).toEqual(3);
+    expect(adminBody.data.map((s: { id: string }) => s.id).sort()).toEqual(
+      [filedShare.id, unfiledShare.id, otherShare.id].sort()
+    );
   });
 
   it("should require authentication", async () => {
@@ -352,6 +424,100 @@ describe("#shares.create", () => {
     expect(body.data.documentTitle).toBe(document.title);
   });
 
+  it("should accept expiresAt parameter", async () => {
+    const user = await buildUser();
+    const document = await buildDocument({
+      userId: user.id,
+      teamId: user.teamId,
+    });
+    const expiresAt = addDays(new Date(), 7).toISOString();
+    const res = await server.post("/api/shares.create", user, {
+      body: {
+        documentId: document.id,
+        published: true,
+        expiresAt,
+      },
+    });
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data.expiresAt).toEqual(expiresAt);
+  });
+
+  describe("default share expiry", () => {
+    let planSpy: MockInstance<() => Plan>;
+
+    beforeEach(() => {
+      planSpy = vi.spyOn(Team.prototype, "plan", "get");
+    });
+
+    afterEach(() => {
+      planSpy.mockRestore();
+    });
+
+    const buildTeamWithDefault = async () => {
+      const team = await buildTeam();
+      team.setPreference(TeamPreference.DefaultShareExpiryDays, 30);
+      await team.save();
+      const user = await buildUser({ teamId: team.id });
+      const document = await buildDocument({
+        userId: user.id,
+        teamId: team.id,
+      });
+      return { user, document };
+    };
+
+    it("should apply the team default to new shares", async () => {
+      planSpy.mockReturnValue(Plan.Business);
+      const { user, document } = await buildTeamWithDefault();
+
+      const res = await server.post("/api/shares.create", user, {
+        body: { documentId: document.id, published: true },
+      });
+      const body = await res.json();
+      expect(res.status).toEqual(200);
+      expect(
+        differenceInCalendarDays(new Date(body.data.expiresAt), new Date())
+      ).toEqual(30);
+    });
+
+    it("should prefer an explicit expiry over the team default", async () => {
+      planSpy.mockReturnValue(Plan.Business);
+      const { user, document } = await buildTeamWithDefault();
+      const expiresAt = addDays(new Date(), 7).toISOString();
+
+      const res = await server.post("/api/shares.create", user, {
+        body: { documentId: document.id, published: true, expiresAt },
+      });
+      const body = await res.json();
+      expect(res.status).toEqual(200);
+      expect(body.data.expiresAt).toEqual(expiresAt);
+    });
+
+    it("should create a share without expiry when expiresAt is null", async () => {
+      planSpy.mockReturnValue(Plan.Business);
+      const { user, document } = await buildTeamWithDefault();
+
+      const res = await server.post("/api/shares.create", user, {
+        body: { documentId: document.id, published: true, expiresAt: null },
+      });
+      const body = await res.json();
+      expect(res.status).toEqual(200);
+      expect(body.data.expiresAt).toBeNull();
+    });
+
+    it("should not apply the team default without the entitlement", async () => {
+      planSpy.mockReturnValue(Plan.Community);
+      const { user, document } = await buildTeamWithDefault();
+
+      const res = await server.post("/api/shares.create", user, {
+        body: { documentId: document.id, published: true },
+      });
+      const body = await res.json();
+      expect(res.status).toEqual(200);
+      expect(body.data.expiresAt).toBeNull();
+    });
+  });
+
   it("should fail creating a share record with read-only permissions and publishing", async () => {
     const team = await buildTeam();
     const user = await buildUser({ teamId: team.id });
@@ -471,6 +637,37 @@ describe("#shares.create", () => {
     const body = await res.json();
     expect(res.status).toEqual(200);
     expect(body.data.id).toBe(share.id);
+  });
+
+  it("should publish an existing unpublished share and keep its creator", async () => {
+    const owner = await buildUser();
+    const user = await buildUser({ teamId: owner.teamId });
+    const document = await buildDocument({
+      userId: owner.id,
+      teamId: owner.teamId,
+    });
+    const share = await buildShare({
+      documentId: document.id,
+      teamId: owner.teamId,
+      userId: owner.id,
+      published: false,
+    });
+    const expiresAt = addDays(new Date(), 7);
+    const res = await server.post("/api/shares.create", user, {
+      body: {
+        documentId: document.id,
+        published: true,
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data.id).toBe(share.id);
+    expect(body.data.published).toBe(true);
+    expect(body.data.createdBy.id).toBe(owner.id);
+    await share.reload();
+    expect(share.published).toBe(true);
+    expect(share.expiresAt?.toISOString()).toBe(expiresAt.toISOString());
   });
 
   it("should not disclose an existing published share to a user without share permission", async () => {
@@ -737,6 +934,36 @@ describe("#shares.info", () => {
     expect(body.data.shares[0].id).toEqual(share.id);
   });
 
+  it("should only return lastAccessedAt to admins of the owning team", async () => {
+    const admin = await buildAdmin();
+    const otherAdmin = await buildAdmin();
+    const document = await buildDocument({
+      createdById: admin.id,
+      teamId: admin.teamId,
+    });
+    const share = await buildShare({
+      documentId: document.id,
+      teamId: admin.teamId,
+      userId: admin.id,
+      published: true,
+      lastAccessedAt: new Date(),
+    });
+
+    const res = await server.post("/api/shares.info", admin, {
+      body: { id: share.id },
+    });
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data.shares[0].lastAccessedAt).toBeTruthy();
+
+    const otherRes = await server.post("/api/shares.info", otherAdmin, {
+      body: { id: share.id },
+    });
+    const otherBody = await otherRes.json();
+    expect(otherRes.status).toEqual(200);
+    expect(otherBody.data.shares[0].lastAccessedAt).toBeUndefined();
+  });
+
   it("should not return the sharer for an unauthenticated viewer", async () => {
     const user = await buildUser();
     const document = await buildDocument({
@@ -816,6 +1043,40 @@ describe("#shares.info", () => {
       },
     });
     expect(res.status).toEqual(204);
+  });
+  it("should return parent share when the document has no share of its own", async () => {
+    const user = await buildUser();
+    const collection = await buildCollection({
+      userId: user.id,
+      teamId: user.teamId,
+    });
+    const document = await buildDocument({
+      userId: user.id,
+      collectionId: collection.id,
+      teamId: user.teamId,
+    });
+    const childDocument = await buildDocument({
+      userId: user.id,
+      teamId: document.teamId,
+      parentDocumentId: document.id,
+      collectionId: collection.id,
+    });
+    const share = await buildShare({
+      documentId: document.id,
+      teamId: document.teamId,
+      userId: user.id,
+      includeChildDocuments: true,
+    });
+    const res = await server.post("/api/shares.info", user, {
+      body: {
+        documentId: childDocument.id,
+      },
+    });
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data.shares.length).toBe(1);
+    expect(body.data.shares[0].id).toBe(share.id);
+    expect(body.policies.length).toBe(1);
   });
   it("should return share for parent document with includeChildDocuments=true", async () => {
     const user = await buildUser();
@@ -959,6 +1220,38 @@ describe("#shares.info", () => {
 });
 
 describe("#shares.update", () => {
+  it("should set and clear expiresAt", async () => {
+    const user = await buildAdmin();
+    const document = await buildDocument({
+      userId: user.id,
+      teamId: user.teamId,
+    });
+    const share = await buildShare({
+      documentId: document.id,
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const expiresAt = addDays(new Date(), 7).toISOString();
+
+    const res = await server.post("/api/shares.update", user, {
+      body: { id: share.id, expiresAt },
+    });
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data.expiresAt).toEqual(expiresAt);
+    await share.reload();
+    expect(share.expiresAt?.toISOString()).toEqual(expiresAt);
+
+    const cleared = await server.post("/api/shares.update", user, {
+      body: { id: share.id, expiresAt: null },
+    });
+    const clearedBody = await cleared.json();
+    expect(cleared.status).toEqual(200);
+    expect(clearedBody.data.expiresAt).toBeNull();
+    await share.reload();
+    expect(share.expiresAt).toBeNull();
+  });
+
   it("should fail for invalid urlId", async () => {
     const user = await buildUser();
     const document = await buildDocument({
@@ -1365,7 +1658,7 @@ describe("#shares.revoke", () => {
       teamId: user.teamId,
       userId: user.id,
     });
-    await withAPIContext(user, (ctx) => document.destroyWithCtx(ctx));
+    await withContext(user, (ctx) => document.destroyWithCtx(ctx));
     const res = await server.post("/api/shares.revoke", user, {
       body: {
         id: share.id,

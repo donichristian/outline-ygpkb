@@ -8,9 +8,16 @@ import {
   User,
 } from "@server/models";
 import { authorize, can } from "@server/policies";
-import { AuthorizationError, ValidationError } from "@server/errors";
+import { AuthorizationError } from "@server/errors";
 import { presentNavigationNode, presentUser } from "@server/presenters";
+import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import AuthenticationHelper from "@shared/helpers/AuthenticationHelper";
+import {
+  DEFAULT_CHUNK_LIMIT,
+  MAX_CHUNK_LIMIT,
+  readDocumentBody,
+} from "@server/commands/documentReader";
+import { TextHelper } from "@shared/utils/TextHelper";
 import { presentCollection } from "./collections";
 import { presentDocument } from "./documents";
 import { presentTemplate } from "./templates";
@@ -27,85 +34,32 @@ import {
 
 const SELF_TOKENS = new Set(["self", "me", "current_user"]);
 
-/** Default characters returned for a document body when none is requested. */
-const DEFAULT_CHUNK_LIMIT = 20000;
-
-/** Maximum characters a single fetch may return, to bound tool output. */
-const MAX_CHUNK_LIMIT = 60000;
-
 /**
- * Extracts the ATX/fenced heading lines from markdown, used to locate a section.
+ * Returns one page of a long text. The page ends after a line break where
+ * possible so that a markdown line is not split between pages, and never
+ * splits a surrogate pair.
  *
- * @param markdown - the markdown body.
- * @returns an array of `{ level, title, index }` ordered as they appear.
+ * @param text - the full text.
+ * @param range - the UTF-16 index to start from and the maximum number of code points to return.
+ * @returns the page text, and the next page offset and full text length if more text remains.
  */
-function findHeadings(markdown: string) {
-  const headings: { level: number; title: string; index: number }[] = [];
-  const lines = markdown.split("\n");
-  let offset = 0;
-
-  for (const line of lines) {
-    const match = /^(#{1,6})\s+(.*\S)\s*$/.exec(line);
-    if (match) {
-      headings.push({
-        level: match[1].length,
-        title: match[2].trim(),
-        index: offset,
-      });
+function paginateText(
+  text: string,
+  { offset, limit }: { offset: number; limit: number }
+) {
+  // A code point is at most two UTF-16 units, so this slice holds a full page.
+  let page = TextHelper.truncate(text.slice(offset, offset + limit * 2), limit);
+  if (offset + page.length < text.length) {
+    const lineEnd = page.lastIndexOf("\n");
+    if (lineEnd > 0) {
+      page = page.slice(0, lineEnd + 1);
     }
-    offset += line.length + 1;
   }
-
-  return headings;
-}
-
-/**
- * Slices out a section of markdown from a heading down to the next heading of
- * the same or higher level, so a subsection is returned whole.
- *
- * @param markdown - the markdown body.
- * @param query - heading text to locate (case-insensitive substring).
- * @returns the section text, or undefined when no heading matches.
- */
-function extractSection(markdown: string, query: string) {
-  const headings = findHeadings(markdown);
-  const needle = query.toLowerCase();
-  const index = headings.findIndex((heading) =>
-    heading.title.toLowerCase().includes(needle)
-  );
-
-  if (index === -1) {
-    return undefined;
-  }
-
-  const { level, index: start } = headings[index];
-  const next = headings
-    .slice(index + 1)
-    .find((heading) => heading.level <= level);
-  const end = next ? next.index : markdown.length;
-
-  return markdown.slice(start, end).trim();
-}
-
-/**
- * Applies offset/limit paging to a document body.
- *
- * @param text - the full markdown body.
- * @param offset - starting character offset.
- * @param limit - maximum characters to return.
- * @returns the chunk plus paging metadata for the caller to surface.
- */
-function chunkText(text: string, offset: number, limit: number) {
-  const total = text.length;
-  const start = Math.max(0, Math.min(offset, total));
-  const end = Math.min(total, start + limit);
+  const end = offset + page.length;
 
   return {
-    chunk: text.slice(start, end),
-    total,
-    start,
-    end,
-    hasMore: end < total,
+    text: page,
+    ...(end < text.length && { nextOffset: end, textLength: text.length }),
   };
 }
 
@@ -183,7 +137,7 @@ export function fetchTool(server: McpServer, scopes: string[]) {
     {
       title: "Fetch",
       description:
-        'Fetches a document, collection, user, attachment, or template by type and ID. When fetching a collection the response includes the full hierarchical document tree. For users, "current_user" can be used as the ID to get the authenticated user. For attachments, the response includes a short-lived signed URL that can be used to download the file contents directly. For templates, the response includes the template body as markdown. For long documents, prefer `section` to read a single heading, or `offset`/`limit` to page through the body; large bodies are chunked and the metadata block reports `paging` with `total` and `hasMore`.',
+        'Fetches a document, collection, user, attachment, or template by type and ID. When fetching a collection the response includes the full hierarchical document tree. For users, "current_user" can be used as the ID to get the authenticated user. For attachments, the response includes a short-lived signed URL that can be used to download the file contents directly. For templates, the response includes the template body as markdown. For long documents, prefer `section` to read a single heading, or `offset`/`limit` to page through the body. Document and template text is returned in pages: when the response includes `nextOffset`, call fetch again with `offset` set to that value to read the next page, and the metadata block reports `paging` with `total` and `hasMore` for documents.',
       annotations: {
         destructiveHint: false,
         idempotentHint: true,
@@ -197,22 +151,22 @@ export function fetchTool(server: McpServer, scopes: string[]) {
           .describe(
             'The unique identifier or URL. For users, "current_user" returns the authenticated user.'
           ),
-        offset: z
+        offset: z.coerce
           .number()
           .int()
           .min(0)
-          .optional()
+          .default(0)
           .describe(
-            "Documents only. Character offset to start reading the body from. Use with `hasMore` from a previous response to read the next chunk of a long document."
+            "For documents and templates, the character offset to start reading text from. Use nextOffset from the previous response. Defaults to 0."
           ),
-        limit: z
+        limit: z.coerce
           .number()
           .int()
           .min(1)
           .max(MAX_CHUNK_LIMIT)
-          .optional()
+          .default(DEFAULT_CHUNK_LIMIT)
           .describe(
-            `Documents only. Maximum characters of the body to return (default ${DEFAULT_CHUNK_LIMIT}, max ${MAX_CHUNK_LIMIT}). Large documents are returned in chunks.`
+            `For documents and templates, the maximum number of text characters to return. Defaults to ${DEFAULT_CHUNK_LIMIT}, max ${MAX_CHUNK_LIMIT}.`
           ),
         section: z
           .string()
@@ -220,7 +174,7 @@ export function fetchTool(server: McpServer, scopes: string[]) {
           .describe(
             "Documents only. Return only the section whose heading contains this text (case-insensitive), from that heading down to the next heading of the same or higher level. Use for long structured documents instead of paging through the whole body."
           ),
-       }), upstream/main
+      }),
     },
     withTracing(
       "fetch",
@@ -251,44 +205,43 @@ export function fetchTool(server: McpServer, scopes: string[]) {
               ]);
 
             const body = typeof text === "string" ? text : "";
-            let content = body;
+            let content: string;
             let paging: Record<string, unknown> | undefined;
+            let textLength: number | undefined;
+            let nextOffset: number | undefined;
 
             if (section) {
-              const found = extractSection(body, section);
-              if (found === undefined) {
-                return error(
-                  ValidationError(
-                    `No section heading matching "${section}" was found in the document.`
-                  )
-                );
+              try {
+                ({ content, paging } = await readDocumentBody(document, {
+                  section,
+                }));
+              } catch (e) {
+                // An unmatched section surfaces as the reader's validation
+                // error; anything else is unexpected and must propagate.
+                if (
+                  e instanceof Error &&
+                  "id" in e &&
+                  (e as { id: string }).id === "validation_error"
+                ) {
+                  return error(e);
+                }
+                throw e;
               }
-              content = found;
-              paging = { section };
-            } else if (offset !== undefined || limit !== undefined) {
-              const chunk = chunkText(
-                body,
-                offset ?? 0,
-                Math.min(limit ?? DEFAULT_CHUNK_LIMIT, MAX_CHUNK_LIMIT)
-              );
-              content = chunk.chunk;
-              paging = {
-                start: chunk.start,
-                end: chunk.end,
-                total: chunk.total,
-                hasMore: chunk.hasMore,
-              };
-            } else if (body.length > DEFAULT_CHUNK_LIMIT) {
-              const chunk = chunkText(body, 0, DEFAULT_CHUNK_LIMIT);
-              content = chunk.chunk;
-              paging = {
-                start: chunk.start,
-                end: chunk.end,
-                total: chunk.total,
-                hasMore: chunk.hasMore,
-              };
-            }
+            } else {
+              const page = paginateText(body, { offset, limit });
+              content = page.text;
+              textLength = page.textLength;
+              nextOffset = page.nextOffset;
 
+              if (nextOffset !== undefined || offset > 0) {
+                paging = {
+                  start: offset,
+                  end: offset + page.text.length,
+                  total: body.length,
+                  hasMore: nextOffset !== undefined,
+                };
+              }
+            }
             return {
               content: [
                 {
@@ -298,6 +251,8 @@ export function fetchTool(server: McpServer, scopes: string[]) {
                     ...(breadcrumb !== undefined && { breadcrumb }),
                     ...(shareUrl !== undefined && { shareUrl }),
                     ...(paging !== undefined && { paging }),
+                    textLength,
+                    nextOffset,
                   }),
                 },
                 {
@@ -333,7 +288,7 @@ export function fetchTool(server: McpServer, scopes: string[]) {
 
             return success([
               metadata,
-              (collection.documentStructure ?? []).map((node) =>
+              (await collection.structureFor(actor)).map((node) =>
                 presentNavigationNode(actor.team, node)
               ),
             ]);
@@ -383,16 +338,27 @@ export function fetchTool(server: McpServer, scopes: string[]) {
 
             authorize(actor, "read", template);
 
-            const { text, ...attributes } = await presentTemplate(template);
+            const page = paginateText(
+              template.content
+                ? await DocumentHelper.toMarkdown(template.content, {
+                    includeTitle: false,
+                  })
+                : "",
+              { offset, limit }
+            );
             return {
               content: [
                 {
                   type: "text" as const,
-                  text: JSON.stringify(pathToUrl(actor.team, attributes)),
+                  text: JSON.stringify({
+                    ...pathToUrl(actor.team, presentTemplate(template)),
+                    textLength: page.textLength,
+                    nextOffset: page.nextOffset,
+                  }),
                 },
                 {
                   type: "text" as const,
-                  text,
+                  text: page.text,
                 },
               ],
             } satisfies CallToolResult;

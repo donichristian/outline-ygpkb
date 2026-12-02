@@ -137,6 +137,24 @@ describe("#oauth.register", () => {
     });
   });
 
+  it("should accept a client_name that contains a URL", async () => {
+    const res = await server.post("/oauth/register", {
+      body: {
+        client_name: "DCR config for Client (https://example.com/mcp)",
+        redirect_uris: ["https://example.com/callback"],
+      },
+      headers: {
+        host: `${subdomain}.outline.dev`,
+      },
+    });
+
+    expect(res.status).toEqual(201);
+    const body = await res.json();
+    expect(body.client_name).toEqual(
+      "DCR config for Client (https://example.com/mcp)"
+    );
+  });
+
   it("should accept registration without client_name", async () => {
     const res = await server.post("/oauth/register", {
       body: {
@@ -611,6 +629,23 @@ describe("GET /.well-known/oauth-authorization-server", () => {
     const body = await res.json();
     expect(body.registration_endpoint).toBeUndefined();
     expect(body.client_id_metadata_document_supported).toBe(false);
+  });
+
+  it("should not advertise metadata documents when they are disabled", async () => {
+    const team = await buildTeam({ subdomain: buildSubdomain() });
+    env.OAUTH_DISABLE_CIMD = true;
+
+    try {
+      const res = await server.get("/.well-known/oauth-authorization-server", {
+        headers: { host: `${team.subdomain}.outline.dev` },
+      });
+
+      const body = await res.json();
+      expect(body.registration_endpoint).toContain("/oauth/register");
+      expect(body.client_id_metadata_document_supported).toBe(false);
+    } finally {
+      env.OAUTH_DISABLE_CIMD = false;
+    }
   });
 
   it("should not serve OAuth metadata at /mcp suffix path", async () => {

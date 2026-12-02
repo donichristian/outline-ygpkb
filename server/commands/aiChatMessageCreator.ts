@@ -11,7 +11,7 @@ import {
   retryOnUniqueConstraintError,
   sequelize,
 } from "@server/storage/database";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 
 /** The column width of `ai_chat_sessions.title`. */
 const titleMaxLength = 255;
@@ -30,12 +30,32 @@ type Props = {
   /** The generation run that produced the message, when known. */
   runId?: string | null;
   /**
+   * True when the stored answer carries no document link or identifier that a
+   * tool returned in the same run.
+   */
+  citationMiss?: boolean;
+  /**
+   * Body-free digest of the tool calls made while generating this message.
+   * Persisted into the `toolCallDigest` column. Absent means none.
+   */
+  toolCallDigest?: Record<string, unknown>;
+  /**
+   * The prompt tokens the provider reported for the run, or `null` when it
+   * reported no usage. Stored as-is; never estimated here.
+   */
+  promptTokens?: number | null;
+  /**
+   * The completion tokens the provider reported for the run, or `null` when it
+   * reported no usage. Stored as-is; never estimated here.
+   */
+  completionTokens?: number | null;
+  /**
    * The request context, supplying the authenticated type and client address.
    * Its transaction is deliberately neither read nor replaced – a streaming
    * context outlives this write and must not be left pointing at a transaction
    * that has committed.
    */
-  ctx: APIContext;
+  ctx: Context;
 };
 
 /**
@@ -60,6 +80,10 @@ export default async function aiChatMessageCreator({
   status = AIChatMessageStatus.Completed,
   runId,
   ctx,
+  citationMiss,
+  toolCallDigest,
+  promptTokens,
+  completionTokens,
 }: Props) {
   return retryOnUniqueConstraintError(() =>
     sequelize.transaction(async (transaction) => {
@@ -67,7 +91,7 @@ export default async function aiChatMessageCreator({
       // is long-lived and must not be mutated.
       const txCtx = createContext({
         user,
-        authType: ctx.state.auth?.type,
+        authType: ctx.auth?.type,
         ip: ctx.ip,
         transaction,
       });
@@ -95,14 +119,18 @@ export default async function aiChatMessageCreator({
         transaction,
       });
 
-      const message = await AIChatMessage.createWithCtx(txCtx, {
-        sessionId: session.id,
-        role,
-        seq: (last?.seq ?? 0) + 1,
-        content,
-        status,
-        runId: runId ?? null,
-      });
+       const message = await AIChatMessage.createWithCtx(txCtx, {
+         sessionId: session.id,
+         role,
+         seq: (last?.seq ?? 0) + 1,
+         content,
+         status,
+         runId: runId ?? null,
+         toolCallDigest: toolCallDigest ?? null,
+         citationMiss: citationMiss ?? false,
+         promptTokens: promptTokens ?? null,
+         completionTokens: completionTokens ?? null,
+       });
 
       // Sequelize makes `updatedAt` read-only: `set` returns without assigning it on
       // a persisted row (node_modules/sequelize/lib/model.js:2281), and the

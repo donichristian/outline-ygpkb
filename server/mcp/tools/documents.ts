@@ -21,7 +21,7 @@ import {
 } from "@server/presenters";
 import AuthenticationHelper from "@shared/helpers/AuthenticationHelper";
 import { UrlHelper } from "@shared/utils/UrlHelper";
-import { DeprecationValidation } from "@shared/validations";
+import { DeprecationValidation, DocumentValidation } from "@shared/validations";
 import {
   error,
   success,
@@ -89,6 +89,9 @@ export function documentTools(server: McpServer, scopes: string[]) {
           collectionId: optionalString().describe(
             "A collection ID to filter documents by."
           ),
+          ownerId: optionalString().describe(
+            "A user ID to filter documents by, only documents owned by this user are returned."
+          ),
           includeArchived: z
             .boolean()
             .optional()
@@ -114,10 +117,7 @@ export function documentTools(server: McpServer, scopes: string[]) {
       },
       withTracing(
         "list_documents",
-        async (
-          { query, collectionId, includeArchived, offset, limit },
-          extra
-        ) => {
+        async ({ query, includeArchived, offset, limit, ...input }, extra) => {
           try {
             const user = getActorFromContext(extra);
             const effectiveOffset = offset ?? 0;
@@ -125,39 +125,24 @@ export function documentTools(server: McpServer, scopes: string[]) {
 
             let indexMap: Map<string, number> | undefined;
 
-            if (collectionId) {
-              const collection = await Collection.findByPk(collectionId, {
+            // The input may be a urlId, so the id of the loaded model is used.
+            let collectionId: string | undefined;
+
+            if (input.collectionId) {
+              const collection = await Collection.findByPk(input.collectionId, {
                 userId: user.id,
                 includeDocumentStructure: true,
               });
               authorize(user, "readDocument", collection);
+              collectionId = collection.id;
 
-              if (collection?.documentStructure) {
-                indexMap = buildSiblingIndexMap(collection.documentStructure);
-              }
+              indexMap = buildSiblingIndexMap(
+                await collection.structureFor(user)
+              );
             }
 
             if (query) {
               const searchProvider = SearchProviderManager.getProvider();
-
-              // If the query looks like a document ID or urlId, try direct
-              // lookup first so exact matches appear at the top of results.
-              let exactMatch: Document | null = null;
-              if (UrlHelper.SLUG_URL_REGEX.test(query)) {
-                exactMatch = await Document.findByPk(query, {
-                  userId: user.id,
-                });
-                if (exactMatch && !can(user, "read", exactMatch)) {
-                  exactMatch = null;
-                }
-                if (
-                  exactMatch &&
-                  collectionId &&
-                  exactMatch.collectionId !== collectionId
-                ) {
-                  exactMatch = null;
-                }
-              }
 
               const searchStartedAt = Date.now();
               const searchFilters: Filter[] = [];
@@ -174,28 +159,42 @@ export function documentTools(server: McpServer, scopes: string[]) {
                   value: collectionId,
                 });
               }
-              const { results, total } = await searchProvider.searchForUser(
-                user,
-                {
-                  query,
-                  filter: combineFilters(searchFilters),
-                  offset: effectiveOffset,
-                  limit: effectiveLimit,
-                }
-              );
-
-              // Only record the first page of results to avoid duplicate
-              // records as the client pages through results.
-              if (effectiveOffset === 0) {
-                await SearchQuery.record({
-                  userId: user.id,
-                  teamId: user.teamId,
-                  source: SearchQuerySource.MCP,
-                  query,
-                  results: total,
-                  duration: Date.now() - searchStartedAt,
+              if (input.ownerId) {
+                searchFilters.push({
+                  field: "ownerIds",
+                  operator: "eq",
+                  value: input.ownerId,
                 });
               }
+              const [{ results, total }, exactMatchCandidate] =
+                await Promise.all([
+                  searchProvider.searchForUser(user, {
+                    query,
+                    filter: combineFilters(searchFilters),
+                    offset: effectiveOffset,
+                    limit: effectiveLimit,
+                  }),
+
+                  // If the query looks like a document ID or urlId, try direct
+                  // lookup so exact matches appear at the top of results.
+                  UrlHelper.SLUG_URL_REGEX.test(query)
+                    ? Document.findByPk(query, { userId: user.id })
+                    : null,
+                ]);
+              const duration = Date.now() - searchStartedAt;
+
+              const exactMatch =
+                exactMatchCandidate &&
+                can(user, "read", exactMatchCandidate) &&
+                (!collectionId ||
+                  exactMatchCandidate.collectionId === collectionId) &&
+                (!input.ownerId ||
+                  exactMatchCandidate.ownerIds?.includes(input.ownerId) ||
+                  exactMatchCandidate.collection?.ownerIds?.includes(
+                    input.ownerId
+                  ))
+                  ? exactMatchCandidate
+                  : null;
 
               const filteredResults = results.filter(
                 (result) => result.document.id !== exactMatch?.id
@@ -205,11 +204,27 @@ export function documentTools(server: McpServer, scopes: string[]) {
                 ...filteredResults.map((r) => r.document),
               ];
               const [breadcrumbs, shareUrls] = await Promise.all([
-                getBreadcrumbsForDocuments(matchedDocuments, user),
+                getBreadcrumbsForDocuments(
+                  buildAPIContext(extra),
+                  matchedDocuments
+                ),
                 getPublicShareUrlsForDocuments(
                   user.team,
                   matchedDocuments.map((doc) => doc.id)
                 ),
+
+                // Only record the first page of results to avoid duplicate
+                // records as the client pages through results.
+                effectiveOffset === 0
+                  ? SearchQuery.record({
+                      userId: user.id,
+                      teamId: user.teamId,
+                      source: SearchQuerySource.MCP,
+                      query,
+                      results: total,
+                      duration,
+                    })
+                  : undefined,
               ]);
 
               const presented = await Promise.all(
@@ -275,6 +290,13 @@ export function documentTools(server: McpServer, scopes: string[]) {
                 value: collectionId,
               });
             }
+            if (input.ownerId) {
+              filters.push({
+                field: "ownerIds",
+                operator: "eq",
+                value: input.ownerId,
+              });
+            }
             const { results } = await searchProvider.searchForUser(user, {
               filter: { operator: "AND", filters },
               offset: effectiveOffset,
@@ -284,7 +306,7 @@ export function documentTools(server: McpServer, scopes: string[]) {
             const documents = results.map((result) => result.document);
 
             const [breadcrumbs, shareUrls] = await Promise.all([
-              getBreadcrumbsForDocuments(documents, user),
+              getBreadcrumbsForDocuments(buildAPIContext(extra), documents),
               getPublicShareUrlsForDocuments(
                 user.team,
                 documents.map((document) => document.id)
@@ -353,10 +375,7 @@ export function documentTools(server: McpServer, scopes: string[]) {
             });
             authorize(user, "readDocument", collection);
 
-            const documentStructure =
-              await collection.getCachedDocumentStructure();
-
-            const tree = (documentStructure ?? []).map((node) =>
+            const tree = (await collection.structureFor(user)).map((node) =>
               presentNavigationNode(user.team, node)
             );
             return success(tree);
@@ -428,18 +447,25 @@ export function documentTools(server: McpServer, scopes: string[]) {
             .describe(
               "Whether the document should occupy full width of the screen. Defaults to false. Do not set this to true for HTML input unless the user explicitly asks for a full-width document layout."
             ),
+          ownerIds: z
+            .array(z.uuid())
+            .max(DocumentValidation.maxOwners)
+            .optional()
+            .describe(
+              "The IDs of users responsible for the document. Owners must be members or admins of the workspace, use list_users to find user IDs."
+            ),
         }),
       },
       withTracing("create_document", async (input, context) => {
         try {
           const { collectionId, parentDocumentId, templateId } = input;
           const ctx = buildAPIContext(context);
-          const { user } = ctx.state.auth;
+          const { user } = ctx.auth;
 
-          const { collection } = await authorizeDocumentCreate(ctx, {
-            collectionId,
-            parentDocumentId,
-          });
+          const { collection, parentDocument } = await authorizeDocumentCreate(
+            ctx,
+            { collectionId, parentDocumentId }
+          );
 
           let template: Template | null | undefined;
           if (templateId) {
@@ -464,28 +490,30 @@ export function documentTools(server: McpServer, scopes: string[]) {
                     icon: input.icon,
                     color: input.color,
                     fullWidth: input.fullWidth,
+                    ownerIds: input.ownerIds,
                   },
                   userId: user.id,
                   publish: input.publish !== false,
                   collectionId: collection?.id,
-                  parentDocumentId,
-                  authType: ctx.state.auth.type,
-                  ip: ctx.context.ip,
+                  parentDocumentId: parentDocument?.id,
+                  authType: ctx.auth.type,
+                  ip: ctx.ip,
                 })
               : await sequelize.transaction(async (transaction) => {
-                  ctx.state.transaction = transaction;
-                  ctx.context.transaction = transaction;
+                  ctx.transaction = transaction;
+                  ctx.transaction = transaction;
 
                   return documentCreator(ctx, {
                     title: input.title,
                     text: input.text,
                     icon: input.icon,
                     color: input.color,
-                    parentDocumentId,
+                    parentDocumentId: parentDocument?.id,
                     publish: input.publish !== false,
                     collectionId: collection?.id,
                     template,
                     fullWidth: input.fullWidth,
+                    ownerIds: input.ownerIds,
                     sourceMetadata: input.sourceFileName
                       ? {
                           fileName: input.sourceFileName,
@@ -548,11 +576,11 @@ export function documentTools(server: McpServer, scopes: string[]) {
       withTracing("move_document", async (input, context) => {
         try {
           const ctx = buildAPIContext(context);
-          const { user } = ctx.state.auth;
+          const { user } = ctx.auth;
 
           const document = await sequelize.transaction(async (transaction) => {
-            ctx.state.transaction = transaction;
-            ctx.context.transaction = transaction;
+            ctx.transaction = transaction;
+            ctx.transaction = transaction;
 
             const document = await Document.findByPk(input.id, {
               userId: user.id,
@@ -693,33 +721,78 @@ export function documentTools(server: McpServer, scopes: string[]) {
             .describe(
               "Whether the document should occupy full width of the screen."
             ),
+          ownerIds: z
+            .array(z.uuid())
+            .max(DocumentValidation.maxOwners)
+            .optional()
+            .describe(
+              "The complete list of IDs of users responsible for the document, replacing any existing owners. Pass an empty array to remove all owners. Owners must be members or admins of the workspace, use list_users to find user IDs."
+            ),
         }),
       },
       withTracing("update_document", async (input, context) => {
         try {
+          if (
+            (input.editMode === undefined ||
+              input.editMode === TextEditMode.Replace) &&
+            input.findText
+          ) {
+            return error(
+              'findText cannot be used with replace editMode. Use editMode "patch" instead.'
+            );
+          }
+
+          if (
+            (input.editMode === TextEditMode.Append ||
+              input.editMode === TextEditMode.Prepend) &&
+            !input.text
+          ) {
+            return error(
+              "text is required when using append, prepend, or editMode"
+            );
+          }
+
+          if (input.editMode === TextEditMode.Patch) {
+            if (input.text === undefined) {
+              return error("text is required when using patch editMode");
+            }
+
+            if (!input.findText) {
+              return error("findText is required when using patch editMode");
+            }
+          }
+
           const ctx = buildAPIContext(context);
-          const { user } = ctx.state.auth;
+          const { user } = ctx.auth;
 
-          const document = await Document.findByPk(input.id, {
-            userId: user.id,
-            includeState: true,
-            rejectOnEmpty: true,
-          });
+          // Returns null when the update persisted nothing.
+          const updated = await sequelize.transaction(async (transaction) => {
+            ctx.transaction = transaction;
+            ctx.transaction = transaction;
 
-          let updated;
-
-          if (input.publish === false) {
-            authorize(user, "unpublish", document);
-
-            updated = await document.unpublishWithCtx(ctx, {
-              detach: false,
+            const document = await Document.findByPk(input.id, {
+              userId: user.id,
+              includeState: true,
+              rejectOnEmpty: true,
+              transaction,
             });
-          } else {
+
+            if (input.publish === false) {
+              authorize(user, "unpublish", document);
+
+              return document.unpublishWithCtx(ctx, {
+                detach: false,
+              });
+            }
+
             authorize(user, "update", document);
+            if (input.ownerIds) {
+              authorize(user, "manageOwners", document);
+            }
 
             // The collection is only used when publishing a draft that has
             // none, so the personal collection is only created in that case.
-            const collectionId =
+            let collectionId =
               input.collectionId === PersonalCollectionId
                 ? input.publish && !document.collectionId
                   ? await resolvePersonalCollectionId(ctx, input.collectionId)
@@ -727,12 +800,18 @@ export function documentTools(server: McpServer, scopes: string[]) {
                 : input.collectionId;
 
             if (input.publish) {
-              await authorizeDocumentPublish(ctx, document, collectionId);
+              // The input may be a urlId, so the id of the loaded model is used.
+              const collection = await authorizeDocumentPublish(
+                ctx,
+                document,
+                collectionId
+              );
+              collectionId = collection?.id;
             }
 
             const { revisionCount } = document;
 
-            updated = await documentUpdater(ctx, {
+            const result = await documentUpdater(ctx, {
               document,
               ...input,
               collectionId,
@@ -743,11 +822,13 @@ export function documentTools(server: McpServer, scopes: string[]) {
             // the caller would read as a completed write — the request either
             // carried no recognized fields or values identical to the current
             // document.
-            if (updated.revisionCount === revisionCount) {
-              return error(
-                "The update resulted in no changes to the document. Ensure at least one field is provided and differs from the current document."
-              );
-            }
+            return result.revisionCount === revisionCount ? null : result;
+          });
+
+          if (!updated) {
+            return error(
+              "The update resulted in no changes to the document. Ensure at least one field is provided and differs from the current document."
+            );
           }
 
           // A patch only rewrites part of the document, so the resulting
@@ -837,11 +918,11 @@ export function documentTools(server: McpServer, scopes: string[]) {
         async ({ id, archive, reason }, context) => {
           try {
             const ctx = buildAPIContext(context);
-            const { user } = ctx.state.auth;
+            const { user } = ctx.auth;
 
             await sequelize.transaction(async (transaction) => {
-              ctx.state.transaction = transaction;
-              ctx.context.transaction = transaction;
+              ctx.transaction = transaction;
+              ctx.transaction = transaction;
 
               const document = await Document.findByPk(id, {
                 userId: user.id,
@@ -896,11 +977,11 @@ export function documentTools(server: McpServer, scopes: string[]) {
       withTracing("restore_document", async ({ id, collectionId }, context) => {
         try {
           const ctx = buildAPIContext(context);
-          const { user } = ctx.state.auth;
+          const { user } = ctx.auth;
 
           const document = await sequelize.transaction(async (transaction) => {
-            ctx.state.transaction = transaction;
-            ctx.context.transaction = transaction;
+            ctx.transaction = transaction;
+            ctx.transaction = transaction;
 
             const document = await Document.findByPk(id, {
               userId: user.id,

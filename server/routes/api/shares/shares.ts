@@ -31,7 +31,7 @@ import {
   presentCollection,
   presentDocument,
 } from "@server/presenters";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { getTeamFromContext } from "@server/utils/passport";
 import { QueryHelper } from "@server/storage/QueryHelper";
@@ -52,15 +52,15 @@ router.post(
   "shares.info",
   auth({ optional: true }),
   validate(T.SharesInfoSchema),
-  async (ctx: APIContext<T.SharesInfoReq>) => {
+  async (ctx: Context<T.SharesInfoReq>) => {
     const { id, collectionId, documentId } = ctx.input.body;
-    const { user } = ctx.state.auth;
-    const teamFromCtx = await getTeamFromContext(ctx, {
-      includeOAuthState: false,
-    });
+    const { user } = ctx.auth;
 
     // only public link loads will send "id".
     if (id) {
+      const teamFromCtx = await getTeamFromContext(ctx, {
+        includeOAuthState: false,
+      });
       let { share, sharedTree, collection, document } = await loadPublicShare({
         id,
         collectionId,
@@ -70,12 +70,12 @@ router.post(
 
       // reload with membership scope if user is authenticated
       if (user) {
-        collection = collection
-          ? await Collection.findByPk(collection.id, { userId: user.id })
-          : null;
-        document = document
-          ? await Document.findByPk(document.id, { userId: user.id })
-          : null;
+        [collection, document] = await Promise.all([
+          collection
+            ? Collection.findByPk(collection.id, { userId: user.id })
+            : null,
+          document ? Document.findByPk(document.id, { userId: user.id }) : null,
+        ]);
       }
 
       const team = teamFromCtx?.id === share.teamId ? teamFromCtx : share.team;
@@ -105,7 +105,7 @@ router.post(
         data: {
           shares: [
             presentShare(share, {
-              isAdmin: user?.isAdmin ?? false,
+              isAdmin: !!user?.isAdmin && user.teamId === share.teamId,
               isPublic: cannot(user, "read", share),
             }),
           ],
@@ -160,20 +160,27 @@ router.post(
   auth(),
   pagination(),
   validate(T.SharesListSchema),
-  async (ctx: APIContext<T.SharesListReq>) => {
+  async (ctx: Context<T.SharesListReq>) => {
     const { sort, direction, query } = ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
     authorize(user, "listShares", user.team);
-    const collectionIds = await user.collectionIds();
+    const [collectionIncludeWhere, accessibleWhere] = await Promise.all([
+      Collection.accessibleWhere(user),
+      Document.accessibleWhere(user),
+    ]);
 
+    // The includes only join collections and documents that pass these conditions.
     const collectionWhere: WhereAttributeHash<Share> = {
-      "$collection.id$": collectionIds,
       "$collection.teamId$": user.teamId,
     };
 
+    const documentIncludeWhere: WhereOptions<Document> = user.isAdmin
+      ? // Admins also see the shares of other users' drafts without a collection.
+        { [Op.or]: [accessibleWhere, { collectionId: { [Op.is]: null } }] }
+      : accessibleWhere;
+
     const documentWhere: WhereAttributeHash<Share> = {
       "$document.teamId$": user.teamId,
-      "$document.collectionId$": collectionIds,
     };
 
     if (query) {
@@ -208,22 +215,21 @@ router.post(
           model: Collection.scope({
             method: ["withMembership", user.id],
           }),
+          where: collectionIncludeWhere,
           as: "collection",
           required: false,
         },
         {
-          model: Document,
+          // Memberships are needed to compute the share policies.
+          model: Document.scope([
+            "withDrafts",
+            "withoutContent",
+            { method: ["withMembership", user.id] },
+          ]),
+          where: documentIncludeWhere,
           required: false,
           paranoid: true,
           as: "document",
-          include: [
-            {
-              model: Collection.scope({
-                method: ["withMembership", user.id],
-              }),
-              as: "collection",
-            },
-          ],
         },
         {
           model: User,
@@ -265,7 +271,7 @@ router.post(
   auth(),
   validate(T.SharesCreateSchema),
   transaction(),
-  async (ctx: APIContext<T.SharesCreateReq>) => {
+  async (ctx: Context<T.SharesCreateReq>) => {
     const {
       collectionId,
       documentId,
@@ -276,8 +282,9 @@ router.post(
       allowSubscriptions,
       showLastUpdated,
       showTOC,
+      expiresAt,
     } = ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
     authorize(user, "createShare", user.team);
 
     const collection = collectionId
@@ -305,10 +312,10 @@ router.post(
       authorize(user, "read", collection);
     }
 
-    const [share] = await Share.findOrCreateWithCtx(ctx, {
+    const [share, created] = await Share.findOrCreateWithCtx(ctx, {
       where: {
-        collectionId: collectionId ?? null,
-        documentId: documentId ?? null,
+        collectionId: collection?.id ?? null,
+        documentId: document?.id ?? null,
         teamId: user.teamId,
         revokedAt: null,
       },
@@ -320,9 +327,27 @@ router.post(
         allowSubscriptions,
         showLastUpdated,
         showTOC,
+        expiresAt:
+          expiresAt === undefined ? user.team.defaultShareExpiresAt : expiresAt,
         urlId,
       },
     });
+
+    share.team = user.team;
+    share.collection = collection;
+    share.document = document;
+
+    // Defaults only apply to new rows, so publish an existing share explicitly.
+    if (!created && published && !share.published) {
+      authorize(user, "share", user.team);
+      authorize(user, "update", share);
+      share.published = true;
+      share.includeChildDocuments = true;
+      if (expiresAt !== undefined) {
+        share.expiresAt = expiresAt;
+      }
+      await share.saveWithCtx(ctx);
+    }
 
     if (share.published) {
       authorize(user, "share", user.team);
@@ -334,10 +359,10 @@ router.post(
       }
     }
 
-    share.team = user.team;
-    share.user = user;
-    share.collection = collection;
-    share.document = document;
+    // An existing share already loads its creator through the default scope.
+    if (created) {
+      share.user = user;
+    }
 
     ctx.body = {
       data: presentShare(share),
@@ -351,7 +376,7 @@ router.post(
   auth(),
   validate(T.SharesUpdateSchema),
   transaction(),
-  async (ctx: APIContext<T.SharesUpdateReq>) => {
+  async (ctx: Context<T.SharesUpdateReq>) => {
     const {
       id,
       includeChildDocuments,
@@ -361,11 +386,12 @@ router.post(
       allowSubscriptions,
       showLastUpdated,
       showTOC,
+      expiresAt,
       title,
       iconUrl,
     } = ctx.input.body;
 
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
     authorize(user, "share", user.team);
 
     // fetch the share with document and collection.
@@ -388,6 +414,7 @@ router.post(
       allowSubscriptions,
       showLastUpdated,
       showTOC,
+      expiresAt,
       title: title === "" ? null : title,
       iconUrl: iconUrl === "" ? null : iconUrl,
     });
@@ -406,9 +433,9 @@ router.post(
   auth(),
   validate(T.SharesRevokeSchema),
   transaction(),
-  async (ctx: APIContext<T.SharesRevokeReq>) => {
+  async (ctx: Context<T.SharesRevokeReq>) => {
     const { id } = ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
     const share = await Share.scope({
       method: ["withCollectionPermissions", user.id],
     }).findByPk(id);
@@ -432,7 +459,7 @@ router.get(
   rateLimiter(RateLimiterStrategy.TwentyFivePerMinute),
   shareDomains(),
   validate(T.SharesSitemapSchema),
-  async (ctx: APIContext<T.SharesSitemapReq>) => {
+  async (ctx: Context<T.SharesSitemapReq>) => {
     const { id } = ctx.input.query;
     const team = await getTeamFromContext(ctx, { includeOAuthState: false });
 
@@ -460,13 +487,13 @@ router.post(
   rateLimiter(RateLimiterStrategy.TenPerHour),
   validate(T.SharesSubscribeSchema),
   transaction(),
-  async (ctx: APIContext<T.SharesSubscribeReq>) => {
+  async (ctx: Context<T.SharesSubscribeReq>) => {
     if (!env.EMAIL_ENABLED) {
       throw InvalidRequestError("Email is not configured");
     }
 
     const { shareId, documentId, email } = ctx.input.body;
-    const { transaction } = ctx.state;
+    const { transaction } = ctx;
     const team = await getTeamFromContext(ctx, { includeOAuthState: false });
 
     // Validate the share exists and is published
@@ -550,9 +577,9 @@ router.get(
   rateLimiter(RateLimiterStrategy.TenPerMinute),
   validate(T.SharesConfirmSubscriptionSchema),
   transaction(),
-  async (ctx: APIContext<T.SharesConfirmSubscriptionReq>) => {
+  async (ctx: Context<T.SharesConfirmSubscriptionReq>) => {
     const { id, token, follow } = ctx.input.query;
-    const { transaction } = ctx.state;
+    const { transaction } = ctx;
 
     // Anti-prefetch: prevent email clients from pre-fetching the link
     if (!follow) {
@@ -614,9 +641,9 @@ router.get(
  * @param ctx The request context.
  * @returns The updated subscription, or undefined if the token is not valid.
  */
-const unsubscribeShare = async (ctx: APIContext<T.SharesUnsubscribeReq>) => {
+const unsubscribeShare = async (ctx: Context<T.SharesUnsubscribeReq>) => {
   const { id, token } = ctx.input.query;
-  const { transaction } = ctx.state;
+  const { transaction } = ctx;
 
   const subscription = await ShareSubscription.findByPk(id, {
     transaction,
@@ -643,7 +670,7 @@ router.get(
   "shares.unsubscribe",
   validate(T.SharesUnsubscribeSchema),
   transaction(),
-  async (ctx: APIContext<T.SharesUnsubscribeReq>) => {
+  async (ctx: Context<T.SharesUnsubscribeReq>) => {
     const { follow } = ctx.input.query;
 
     // Anti-prefetch: prevent email clients from pre-fetching the link
@@ -668,7 +695,7 @@ router.post(
   "shares.unsubscribe",
   validate(T.SharesUnsubscribeSchema),
   transaction(),
-  async (ctx: APIContext<T.SharesUnsubscribeReq>) => {
+  async (ctx: Context<T.SharesUnsubscribeReq>) => {
     const subscription = await unsubscribeShare(ctx);
     if (!subscription) {
       throw AuthenticationError("Invalid unsubscribe token");

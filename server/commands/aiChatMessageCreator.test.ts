@@ -7,8 +7,8 @@ import AIChatMessage, {
   AIChatMessageStatus,
 } from "@server/models/AIChatMessage";
 import { buildTeam, buildUser } from "@server/test/factories";
-import { withAPIContext } from "@server/test/support";
-import type { APIContext } from "@server/types";
+import { withContext } from "@server/test/support";
+import type { Context } from "@server/types";
 import aiChatMessageCreator from "./aiChatMessageCreator";
 import aiChatSessionCreator from "./aiChatSessionCreator";
 import aiChatSessionDestroyer from "./aiChatSessionDestroyer";
@@ -18,18 +18,18 @@ import aiChatSessionDestroyer from "./aiChatSessionDestroyer";
  * appended, as the append locks its row from a separate connection.
  */
 function buildSession(user: User) {
-  return withAPIContext(user, (ctx) => aiChatSessionCreator({ user, ctx }));
+  return withContext(user, (ctx) => aiChatSessionCreator({ user, ctx }));
 }
 
 /**
  * Builds a context shaped like the one the streaming route uses, which does
  * not run the transaction middleware.
  */
-function buildStreamingCtx(user: User): APIContext {
+function buildStreamingCtx(user: User): Context {
   return {
     ...createContext({ user }),
     request: { ip: "127.0.0.1" },
-  } as APIContext;
+  } as Context;
 }
 
 function append(user: User, sessionId: string, content: string) {
@@ -126,7 +126,7 @@ describe("aiChatMessageCreator", () => {
 
   it("keeps a title given at creation", async () => {
     const user = await buildUser();
-    const session = await withAPIContext(user, (ctx) =>
+    const session = await withContext(user, (ctx) =>
       aiChatSessionCreator({ user, ctx, title: "My chat" })
     );
 
@@ -273,7 +273,7 @@ describe("aiChatSessionDestroyer", () => {
     const session = await buildSession(user);
     await append(user, session.id, "Hello");
 
-    await withAPIContext(user, (ctx) =>
+    await withContext(user, (ctx) =>
       aiChatSessionDestroyer({ session, ctx })
     );
 

@@ -1,6 +1,6 @@
 import { AIChatSession } from "@server/models";
 import type { User } from "@server/models";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 
 type Props = {
   /** The user the session belongs to. */
@@ -8,7 +8,7 @@ type Props = {
   /** A title for the session, derived from the first message when omitted. */
   title?: string;
   /** The request context, supplying the transaction to write within. */
-  ctx: APIContext;
+  ctx: Context;
 };
 
 /**

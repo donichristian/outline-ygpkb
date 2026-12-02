@@ -1,8 +1,12 @@
 import crypto from "node:crypto";
 import { URL } from "node:url";
-import { subMinutes } from "date-fns";
+import { addDays, subMinutes } from "date-fns";
 import type { InferAttributes, InferCreationAttributes } from "sequelize";
-import { type FindOptions, type SaveOptions } from "sequelize";
+import {
+  type FindOptions,
+  type SaveOptions,
+  type Transaction,
+} from "sequelize";
 import { Op } from "sequelize";
 import {
   Column,
@@ -27,8 +31,8 @@ import {
 import slugify from "slugify";
 import { isEmail } from "validator";
 import { TeamPreferenceDefaults } from "@shared/constants";
-import type { Plan, PlanFeature, TeamPreferences } from "@shared/types";
-import { TeamPreference, UserRole } from "@shared/types";
+import type { Plan, TeamPreferences } from "@shared/types";
+import { PlanFeature, TeamPreference, UserRole } from "@shared/types";
 import {
   getBaseDomain,
   parseDomain,
@@ -278,6 +282,23 @@ class Team extends ParanoidModel<
   }
 
   /**
+   * Returns the expiry for a share created now, if the team has a default.
+   */
+  get defaultShareExpiresAt(): Date | undefined {
+    const days = this.getPreference(TeamPreference.DefaultShareExpiryDays);
+
+    if (
+      typeof days !== "number" ||
+      days === 0 ||
+      !this.entitlements.includes(PlanFeature.AdvancedSecurity)
+    ) {
+      return undefined;
+    }
+
+    return addDays(new Date(), days);
+  }
+
+  /**
    * Returns whether the team has email login enabled. For self-hosted installs
    * this also considers whether SMTP connection details have been configured.
    *
@@ -288,10 +309,9 @@ class Team extends ParanoidModel<
   }
 
   get url() {
-    const url = new URL(env.URL);
-
     // custom domain
     if (this.domain) {
+      const url = new URL(env.URL);
       return `${url.protocol}//${this.domain}${url.port ? `:${url.port}` : ""}`;
     }
 
@@ -299,6 +319,7 @@ class Team extends ParanoidModel<
       return env.URL;
     }
 
+    const url = new URL(env.URL);
     url.host = `${this.subdomain}.${getBaseDomain()}`;
     return url.href.replace(/\/$/, "");
   }
@@ -439,7 +460,7 @@ class Team extends ParanoidModel<
   };
 
   public collectionIds = async (paranoid = true) => {
-    const models = await Collection.findAll({
+    const models = await Collection.unsafeFindAll({
       attributes: ["id"],
       where: {
         teamId: this.id,
@@ -474,6 +495,29 @@ class Team extends ParanoidModel<
     return (
       allowedDomains.length === 0 ||
       allowedDomains.map((d: TeamDomain) => d.name).includes(domain)
+    );
+  };
+
+  /**
+   * Find whether the passed domain or email matches one of the team's domains.
+   * Unlike isDomainAllowed, this returns false if no domains are set.
+   *
+   * @param domainOrEmail The domain or email to check.
+   * @param options Options such as the transaction to query with.
+   * @returns True if the domain matches a team domain.
+   */
+  public isTeamDomain = async function (
+    this: Team,
+    domainOrEmail: string,
+    options?: { transaction?: Transaction | null }
+  ): Promise<boolean> {
+    const allowedDomains = (await this.$get("allowedDomains", options)) || [];
+    const domain = isEmail(domainOrEmail)
+      ? parseEmail(domainOrEmail).domain
+      : domainOrEmail.toLowerCase();
+
+    return allowedDomains.some(
+      (d: TeamDomain) => d.name.toLowerCase() === domain
     );
   };
 

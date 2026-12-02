@@ -27,6 +27,7 @@ export type MenuItemButton = {
   icon?: React.ReactNode;
   tooltip?: React.ReactNode;
   shortcut?: string[];
+  badge?: React.ReactNode;
 };
 
 export type MenuItemWithChildren = {
@@ -62,6 +63,7 @@ export type MenuInternalLink = {
   disabled?: boolean;
   icon?: React.ReactNode;
   shortcut?: string[];
+  badge?: React.ReactNode;
 };
 
 export type MenuExternalLink = {
@@ -74,6 +76,7 @@ export type MenuExternalLink = {
   level?: number;
   icon?: React.ReactNode;
   shortcut?: string[];
+  badge?: React.ReactNode;
 };
 
 export type MenuGroup = {
@@ -308,13 +311,17 @@ export type AwarenessChangeEvent = {
 
 export const EmptySelectValue = "__empty__";
 
+/** Select value for making a user an owner of a document. */
+export const OwnerSelectValue = "__owner__";
+
 export type Permission = {
   label: string;
   value:
     | CollectionPermission
     | DocumentPermission
     | GroupPermission
-    | typeof EmptySelectValue;
+    | typeof EmptySelectValue
+    | typeof OwnerSelectValue;
   divider?: boolean;
 };
 

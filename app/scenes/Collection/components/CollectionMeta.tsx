@@ -8,6 +8,7 @@ import { flattenTree } from "@shared/utils/tree";
 import type Collection from "~/models/Collection";
 import Flex from "~/components/Flex";
 import { HeaderMeta, Separator } from "~/components/HeaderMeta";
+import OwnersLabel from "~/components/OwnersLabel";
 import Tooltip from "~/components/Tooltip";
 import useCurrentTeam from "~/hooks/useCurrentTeam";
 import useStores from "~/hooks/useStores";
@@ -30,9 +31,7 @@ export const CollectionMeta = observer(function CollectionMeta_({
 
   const share = shares.getByCollectionId(collection.id);
   const isPubliclyShared =
-    team.sharing !== false &&
-    collection.sharing !== false &&
-    !!share?.published;
+    team.sharing !== false && collection.sharing !== false && !!share?.isActive;
 
   // The document structure is cached on the collection once loaded, so this is
   // a no-op when the sidebar or another tab has already requested it.
@@ -80,6 +79,12 @@ export const CollectionMeta = observer(function CollectionMeta_({
           {t("{{ count }} document", { count: documentCount })}
         </span>
       )}
+      {collection.ownerIds.length > 0 && (
+        <span>
+          <Separator />
+          <OwnersLabel ownerIds={collection.ownerIds} />
+        </span>
+      )}
     </Meta>
   );
 });
@@ -92,6 +97,13 @@ const IconLabel = styled(Flex)`
 const Meta = styled(HeaderMeta)`
   // Aligns with the collection title, which is indented on mobile.
   margin-inline-start: 16px;
+
+  ${breakpoint("mobile", "tablet")`
+    // Icons have built-in padding, offset it so they align with stacked text.
+    ${IconLabel} svg {
+      margin-inline-start: -4px;
+    }
+  `}
 
   ${breakpoint("tablet")`
     margin-inline-start: 0;

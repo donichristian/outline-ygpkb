@@ -17,7 +17,7 @@ import {
   buildDocument,
   buildUser,
 } from "@server/test/factories";
-import { withAPIContext } from "@server/test/support";
+import { withContext } from "@server/test/support";
 import documentUpdater from "./documentUpdater";
 
 describe("documentUpdater", () => {
@@ -41,7 +41,7 @@ describe("documentUpdater", () => {
       });
       const newMention = `@[Writer](mention://user/${user.id})`;
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           document,
           text:
@@ -83,7 +83,7 @@ describe("documentUpdater", () => {
     });
     const originalMentions = DocumentHelper.parseMentions(document);
 
-    document = await withAPIContext(user, (ctx) =>
+    document = await withContext(user, (ctx) =>
       documentUpdater(ctx, { document, text: `${mention} updated` })
     );
 
@@ -97,7 +97,7 @@ describe("documentUpdater", () => {
       teamId: user.teamId,
     });
 
-    document = await withAPIContext(user, (ctx) =>
+    document = await withContext(user, (ctx) =>
       documentUpdater(ctx, {
         text: "Changed",
         document,
@@ -120,7 +120,7 @@ describe("documentUpdater", () => {
       userId: creator.id,
     });
 
-    document = await withAPIContext(user, (ctx) =>
+    document = await withContext(user, (ctx) =>
       documentUpdater(ctx, {
         text: "Changed",
         publish: true,
@@ -138,7 +138,7 @@ describe("documentUpdater", () => {
       teamId: user.teamId,
     });
 
-    document = await withAPIContext(user, (ctx) =>
+    document = await withContext(user, (ctx) =>
       documentUpdater(ctx, {
         title: document.title,
         document,
@@ -164,7 +164,7 @@ describe("documentUpdater", () => {
     document.state = Buffer.from(Y.encodeStateAsUpdate(ydoc));
     await document.save();
 
-    document = await withAPIContext(user, (ctx) =>
+    document = await withContext(user, (ctx) =>
       documentUpdater(ctx, {
         text: "Changed content",
         document,
@@ -185,7 +185,7 @@ describe("documentUpdater", () => {
       teamId: user.teamId,
     });
 
-    document = await withAPIContext(user, (ctx) =>
+    document = await withContext(user, (ctx) =>
       documentUpdater(ctx, {
         title: "New Title",
         document,
@@ -213,7 +213,7 @@ describe("documentUpdater", () => {
     });
     const loadedCollection = document.collection;
 
-    const result = await withAPIContext(user, (ctx) =>
+    const result = await withContext(user, (ctx) =>
       documentUpdater(ctx, {
         title: "New Title",
         document,
@@ -234,7 +234,7 @@ describe("documentUpdater", () => {
         teamId: user.teamId,
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "Changed",
           document,
@@ -267,7 +267,7 @@ describe("documentUpdater", () => {
         text: "Initial",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "Appended",
           document,
@@ -294,7 +294,7 @@ describe("documentUpdater", () => {
         text: "**Bold**",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "Appended",
           document,
@@ -346,7 +346,7 @@ describe("documentUpdater", () => {
       };
       await document.save();
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "Appended",
           document,
@@ -382,7 +382,7 @@ describe("documentUpdater", () => {
         text: "Initial",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "\n\nAppended",
           document,
@@ -415,7 +415,7 @@ describe("documentUpdater", () => {
         text: "Existing",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "Prepended",
           document,
@@ -442,7 +442,7 @@ describe("documentUpdater", () => {
         text: "**Bold**",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "Prepended",
           document,
@@ -478,7 +478,7 @@ describe("documentUpdater", () => {
         text: "Existing",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "Prepended\n\n",
           document,
@@ -588,7 +588,7 @@ describe("documentUpdater", () => {
       });
 
       await expect(
-        withAPIContext(user, (ctx) =>
+        withContext(user, (ctx) =>
           documentUpdater(ctx, {
             text: "replacement",
             findText: "nonexistent text",
@@ -718,7 +718,7 @@ describe("documentUpdater", () => {
         text: "- First item\n- Second item\n- Third item",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "* Updated item",
           findText: "* Second item",
@@ -738,6 +738,58 @@ describe("documentUpdater", () => {
               listItem("Third item"),
             ],
           },
+          { type: "paragraph" },
+        ],
+      });
+    });
+
+    it("should keep a notice nested in its list item when patching another item", async () => {
+      const user = await buildUser();
+      let document = await buildDocument({
+        teamId: user.teamId,
+        text: "1. Alpha one.\n2. Bravo two:\n\n   :::info\n   A note inside item two.\n   :::\n3. Charlie three.",
+      });
+
+      document = await withContext(user, (ctx) =>
+        documentUpdater(ctx, {
+          text: "Amber",
+          findText: "Alpha",
+          document,
+          editMode: TextEditMode.Patch,
+        })
+      );
+
+      expect(document.content).toMatchObject({
+        type: "doc",
+        content: [
+          {
+            type: "ordered_list",
+            content: [
+              listItem("Amber one."),
+              {
+                type: "list_item",
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [{ type: "text", text: "Bravo two:" }],
+                  },
+                  {
+                    type: "container_notice",
+                    content: [
+                      {
+                        type: "paragraph",
+                        content: [
+                          { type: "text", text: "A note inside item two." },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+              listItem("Charlie three."),
+            ],
+          },
+          { type: "paragraph" },
         ],
       });
     });
@@ -751,7 +803,7 @@ describe("documentUpdater", () => {
 
       const lastRow = await lineContaining(document, "gamma");
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: `${lastRow}\n\n## New\n\nbody text`,
           findText: lastRow,
@@ -782,7 +834,7 @@ describe("documentUpdater", () => {
 
       const middleRow = await lineContaining(document, "beta");
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: `${middleRow}\n\n## New`,
           findText: middleRow,
@@ -803,7 +855,7 @@ describe("documentUpdater", () => {
         text: "* alpha\n* beta\n* gamma",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "- beta EDITED",
           findText: "* beta",
@@ -823,6 +875,7 @@ describe("documentUpdater", () => {
               listItem("gamma"),
             ],
           },
+          { type: "paragraph" },
         ],
       });
     });
@@ -834,7 +887,7 @@ describe("documentUpdater", () => {
         text: "> alpha\n>\n> beta\n>\n> gamma\n\n## Notes",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "beta EDITED",
           findText: "> beta",
@@ -871,7 +924,7 @@ describe("documentUpdater", () => {
 
       const lastRow = await lineContaining(document, "two");
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: `${lastRow}\n${lastRow.replace("two", "three").replace("2", "3")}`,
           findText: lastRow,
@@ -915,7 +968,7 @@ describe("documentUpdater", () => {
         },
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "* beta EDITED\n* delta",
           findText: "* beta",
@@ -936,6 +989,7 @@ describe("documentUpdater", () => {
               listItem("gamma", [commentMark]),
             ],
           },
+          { type: "paragraph" },
         ],
       });
     });
@@ -964,7 +1018,7 @@ describe("documentUpdater", () => {
         },
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "",
           findText: "* alpha\n",
@@ -980,6 +1034,7 @@ describe("documentUpdater", () => {
             type: "bullet_list",
             content: [listItem("beta"), listItem("gamma", [commentMark])],
           },
+          { type: "paragraph" },
         ],
       });
     });
@@ -991,7 +1046,7 @@ describe("documentUpdater", () => {
         text: "# Title\n\n* only item\n\nafter",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "plain text now",
           findText: "* only item",
@@ -1018,7 +1073,7 @@ describe("documentUpdater", () => {
         text: "* alpha\n* beta\n* gamma",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "1. beta EDITED",
           findText: "* beta",
@@ -1032,6 +1087,7 @@ describe("documentUpdater", () => {
         "bullet_list",
         "ordered_list",
         "bullet_list",
+        "paragraph",
       ]);
       expect(document.text).toContain("alpha");
       expect(document.text).toContain("beta EDITED");
@@ -1045,7 +1101,7 @@ describe("documentUpdater", () => {
         text: "1. one\n2. two\n3. three",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "2) two EDITED",
           findText: "2. two",
@@ -1066,6 +1122,7 @@ describe("documentUpdater", () => {
               listItem("three"),
             ],
           },
+          { type: "paragraph" },
         ],
       });
     });
@@ -1077,7 +1134,7 @@ describe("documentUpdater", () => {
         text: "a. alpha",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "a. alpha\n1) numeric",
           findText: "a. alpha",
@@ -1099,6 +1156,7 @@ describe("documentUpdater", () => {
             attrs: { listStyle: "number" },
             content: [listItem("numeric")],
           },
+          { type: "paragraph" },
         ],
       });
     });
@@ -1110,7 +1168,7 @@ describe("documentUpdater", () => {
         text: "* alpha\n  * one\n  * two\n  * three\n* beta",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "  - two EDITED",
           findText: "  * two",
@@ -1142,6 +1200,7 @@ describe("documentUpdater", () => {
               listItem("beta"),
             ],
           },
+          { type: "paragraph" },
         ],
       });
     });
@@ -1153,7 +1212,7 @@ describe("documentUpdater", () => {
         text: "> alpha\n>\n> beta",
       });
 
-      document = await withAPIContext(user, (ctx) =>
+      document = await withContext(user, (ctx) =>
         documentUpdater(ctx, {
           text: "> beta\n\n## New\n\nbody",
           findText: "> beta",
@@ -2148,7 +2207,8 @@ describe("documentUpdater", () => {
       );
       const content = result.content!.content!;
 
-      expect(content).toHaveLength(1);
+      expect(content).toHaveLength(2);
+      expect(content[1].type).toBe("paragraph");
       expect(content[0]).toMatchObject({
         type: "code_block",
         content: [
@@ -2177,7 +2237,8 @@ describe("documentUpdater", () => {
       );
       const content = result.content!.content!;
 
-      expect(content).toHaveLength(1);
+      expect(content).toHaveLength(2);
+      expect(content[1].type).toBe("paragraph");
       expect(content[0]).toMatchObject({
         type: "code_block",
         content: [
@@ -2327,5 +2388,106 @@ describe("documentUpdater", () => {
       expect(result.text).toContain("[clickme](https://example.com)");
       expect(result.text).toContain("other");
     });
+  });
+
+  describe("block ids", () => {
+    const paragraph = (text: string) => ({
+      type: "paragraph",
+      content: [{ type: "text", text }],
+    });
+    const listId = randomUUID();
+    const toggleId = randomUUID();
+    const content: ProsemirrorData = {
+      type: "doc",
+      content: [
+        {
+          type: "checkbox_list",
+          attrs: { id: listId },
+          content: ["one", "two"].map((text) => ({
+            type: "checkbox_item",
+            attrs: { checked: false },
+            content: [paragraph(text)],
+          })),
+        },
+        {
+          type: "container_toggle",
+          attrs: { id: toggleId },
+          content: [paragraph("Title"), paragraph("Body")],
+        },
+      ],
+    };
+
+    const blockIds = (document: Document) =>
+      (document.content?.content ?? [])
+        .filter((node) => node.type !== "paragraph")
+        .map((node) => node.attrs?.id);
+
+    it("assigns ids and a trailing paragraph to markdown written through the API", async () => {
+      const user = await buildUser();
+      const document = await buildDocument({ teamId: user.teamId });
+
+      const result = await withContext(user, (ctx) =>
+        documentUpdater(ctx, {
+          document,
+          text: "- [ ] one\n\n+++ Title\nBody\n+++",
+        })
+      );
+
+      const [checklist, toggle] = blockIds(result);
+      expect(checklist).toEqual(expect.any(String));
+      expect(toggle).toEqual(expect.any(String));
+      expect(result.content?.content?.at(-1)?.type).toBe("paragraph");
+      expect(result.text.trim().endsWith("+++")).toBe(true);
+    });
+
+    it.each([
+      ["checkbox list", "two", "three"],
+      ["toggle block", "Body", "Changed body"],
+    ])("keeps the id of a patched %s", async (_name, findText, replacement) => {
+      const user = await buildUser();
+      const document = await buildDocument({
+        teamId: user.teamId,
+        content,
+      });
+
+      const result = await withContext(user, (ctx) =>
+        documentUpdater(ctx, {
+          document,
+          text: replacement,
+          editMode: TextEditMode.Patch,
+          findText,
+        })
+      );
+
+      expect(result.text).toContain(replacement);
+      expect(blockIds(result)).toEqual([listId, toggleId]);
+    });
+  });
+
+  it("does not save text over state of a later generation", async () => {
+    const user = await buildUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const loaded = await Document.findByPk(document.id, {
+      includeState: true,
+      rejectOnEmpty: true,
+    });
+    await Document.unscoped().update(
+      { stateGeneration: 1 },
+      { where: { id: document.id }, hooks: false, silent: true }
+    );
+
+    await expect(
+      withContext(user, (ctx) =>
+        documentUpdater(ctx, { document: loaded, text: "Stale edit" })
+      )
+    ).rejects.toThrow("Document was modified during the update");
+
+    const reloaded = await Document.findByPk(document.id, {
+      rejectOnEmpty: true,
+    });
+    expect(reloaded.text).toEqual(document.text);
   });
 });

@@ -13,6 +13,8 @@ import Input from "~/components/Input";
 import Scrollable from "~/components/Scrollable";
 import Text from "~/components/Text";
 import Tooltip from "~/components/Tooltip";
+import useKeyDown from "~/hooks/useKeyDown";
+import useMobile from "~/hooks/useMobile";
 import useStores from "~/hooks/useStores";
 import SidebarLayout from "~/scenes/Document/components/SidebarLayout";
 import {
@@ -23,13 +25,17 @@ import {
   toAiChatError,
   writeDraft,
 } from "~/utils/aiChat";
+import { restorePendingPrompt, useAIChatPanel } from "./AIChatContext";
 import type {
   AiChatError,
+  AiChatErrorKind,
   AiChatKind,
   AiChatMessage,
+  AiChatToolCallDigest,
   AiChatTurnStatus,
   AiChatWhenBusy,
 } from "~/utils/aiChat";
+import type { AiChatPrefill } from "./AIChatContext";
 import AIChatHistory from "./AIChatHistory";
 
 /*
@@ -74,6 +80,11 @@ type ToolCallView = {
   input?: unknown;
   /** The tool's result, absent while the call is still running. */
   output?: unknown;
+  /**
+   * Whether the call is finished. A live call derives this from its output; a
+   * stored digest carries no result body to inspect, so it states it directly.
+   */
+  complete?: boolean;
 };
 
 /** A transcript entry: the turn sent to the provider, or one read back. */
@@ -86,9 +97,25 @@ type TranscriptTurn = {
   content: string;
   /** The tool calls made while producing a live turn. */
   toolCalls?: ToolCallView[];
+
+  /**
+   * The stored, body-free record of the tool calls a live turn made. Only a
+   * turn read back from the server carries one, and it is what keeps the
+   * evidence for a reopened answer visible instead of reduced to prose.
+   */
+  digest?: AiChatToolCallDigest;
   /** How the turn ended, for a turn read back from the server. */
   status?: AiChatTurnStatus;
+  /** Whether a stored assistant turn carried no source a tool returned. */
+  citationMiss?: boolean;
 };
+
+/** The suggestions shown before the first turn, each naming a served capability. */
+const StarterPrompts = [
+  "Summarise this document",
+  "What documents do we have about onboarding?",
+  "Recommend documents to read about our roadmap",
+];
 
 /** A message waiting for the in-flight turn to settle. */
 type QueuedTurn = {
@@ -100,6 +127,27 @@ type QueuedTurn = {
 
 /** How a turn ended, which decides whether the queue drains or is discarded. */
 type TurnOutcome = "settled" | "superseded" | "failed";
+
+/**
+ * Projects a stored tool-call digest onto the same view the live turn renders,
+ * so a reopened answer shows the evidence it was built from. A digest carries
+ * no result body by design, so the card renders the call as complete and shows
+ * what was read – names, titles and sizes – through its input.
+ *
+ * @param digest the digest read back from the server, if the turn has one.
+ * @returns the tool calls to render, in call order.
+ */
+function digestToolCalls(
+  digest: AiChatToolCallDigest | undefined
+): ToolCallView[] {
+  return (digest?.toolCalls ?? []).map((toolCall, index) => ({
+    id: toolCall.toolCallId ?? `digest-${index}`,
+    name: toolCall.toolName ?? "",
+    input: toolCall,
+    output: undefined,
+    complete: true,
+  }));
+}
 
 /**
  * The text, reasoning and tool calls carried by the client's trailing assistant
@@ -215,7 +263,7 @@ function errorText(error: AiChatError, t: (key: string) => string): string {
     case 403:
       return t("Your session has expired, refresh the page to continue");
     case 429:
-      return t("Too many requests, try again shortly");
+      return t("Too many requests. Try again shortly");
     default:
       break;
   }
@@ -229,9 +277,15 @@ function errorText(error: AiChatError, t: (key: string) => string): string {
     case "http":
       return error.message;
     case "network":
-      return t("A network error occurred, try again?");
+      return t("A network error occurred. Try again?");
     case "stream":
-      return t("The AI chat stream failed, try again?");
+      return t("The AI chat stream failed. Try again?");
+    case "upstream":
+      // One notice, not two: the banner region renders a single error, so an
+      // upstream failure replaces the generic copy rather than stacking on it.
+      return t("The AI service is temporarily unavailable. Please try again.");
+    case "persistence":
+      return t("The assistant's answer could not be saved to your chat history.");
     case "busy":
       return t("Another AI chat response is still in progress");
     case "truncated":
@@ -241,11 +295,25 @@ function errorText(error: AiChatError, t: (key: string) => string): string {
     case "refusal":
       return t("The AI chat request was declined");
     case "aborted":
-      return t("The AI chat request was cancelled");
+      return t("The AI chat request was canceled");
     default:
-      return t("The AI chat request failed, try again?");
+      return t("The AI chat request failed. Try again?");
   }
 }
+
+/**
+ * The failure kinds a user can resend the same prompt for. Each one left the
+ * turn uncommitted or incomplete, so the same text is worth one more request.
+ * Network and rejected-request failures are deliberately absent: their copy
+ * sends the user to an admin, which a resend cannot replace.
+ */
+const RetryableErrorKinds: ReadonlySet<AiChatErrorKind> = new Set([
+  "refusal",
+  "busy",
+  "truncated",
+  "upstream",
+  "persistence",
+]);
 
 /**
  * The right-sidebar AI chat panel: a streaming transcript and a composer. The
@@ -261,12 +329,16 @@ const AIChatPanel = observer(function AIChatPanel({
   whenBusy = "queue",
 }: Props) {
   const { t } = useTranslation();
+  const isMobile = useMobile();
   const { aiChatSessions, aiChatMessages } = useStores();
   const sessionId = aiChatSessions.selectedSessionId;
   const [pending, setPending] = React.useState<TranscriptTurn[]>([]);
   const [input, setInput] = React.useState(() =>
     readDraft(sessionId ?? undefined)
   );
+  // Starts at the composer so the keystrokes that follow a starter prompt land
+  // in the text it seeded.
+  const inputRef = React.useRef<HTMLInputElement>(null);
   const [isStreaming, setIsStreaming] = React.useState(false);
   const [error, setError] = React.useState<AiChatError | null>(null);
   // The reasoning of the turn currently streaming. Kept only for the live turn:
@@ -280,6 +352,31 @@ const AIChatPanel = observer(function AIChatPanel({
   // stored row, and `stopTurn` discards it.
   const [queued, setQueued] = React.useState<QueuedTurn[]>([]);
   const [isFullscreen, setIsFullscreen] = React.useState(false);
+  const aiChatControls = useAIChatPanel();
+  const consumePendingPrompt = aiChatControls?.consumePendingPrompt;
+  // The document a prefill refers to, read by the request that sends it. The
+  // composer text alone carries no id, and the request needs it top-level.
+  const prefillDocumentIdRef = React.useRef<string | null>(null);
+  const seedPrefill = React.useCallback(
+    (prefill: AiChatPrefill | null) => {
+      if (!prefill) {
+        return false;
+      }
+      prefillDocumentIdRef.current = prefill.documentId ?? null;
+      setInput(prefill.prompt);
+      writeDraft(prefill.prompt, sessionId ?? undefined);
+      return true;
+    },
+    [sessionId]
+  );
+
+  // A prefill seeds the composer once, even across a close and reopen of the
+  // panel, and is spent on its first send.
+  React.useEffect(() => {
+    if (consumePendingPrompt) {
+      seedPrefill(consumePendingPrompt());
+    }
+  }, [consumePendingPrompt, seedPrefill]);
   // The client for the turn currently in flight. It is recreated per turn, so
   // it never owns the committed transcript – the store does.
   const clientRef = React.useRef<ChatClient | null>(null);
@@ -344,6 +441,22 @@ const AIChatPanel = observer(function AIChatPanel({
     []
   );
 
+  // The close control advertises Esc. On mobile the vaul Drawer already closes
+  // itself on Escape, so registering the shortcut there as well would dismiss
+  // both layers from one keypress. Closing is not Stop: a streaming turn keeps
+  // running, and only the `ai-chat-stop` button abandons it. `allowInTextInput`
+  // keeps the shortcut live while the composer holds focus; a menu or dialog
+  // that owns its own Escape is still skipped by `useKeyDown`.
+  useKeyDown(
+    "Escape",
+    React.useCallback(() => {
+      if (!isMobile) {
+        onClose();
+      }
+    }, [isMobile, onClose]),
+    { allowInTextInput: true }
+  );
+
   // Load the session list once so the history dropdown has something to show
   // before the panel is opened for the first time.
   React.useEffect(() => {
@@ -370,8 +483,11 @@ const AIChatPanel = observer(function AIChatPanel({
   // and whenever the selection changes, so an unsent question is never carried
   // into – or lost with – a different conversation.
   React.useEffect(() => {
-    setInput(readDraft(sessionId ?? undefined));
-  }, [sessionId]);
+    const prefilled = consumePendingPrompt ? consumePendingPrompt() : null;
+    if (!seedPrefill(prefilled)) {
+      setInput(readDraft(sessionId ?? undefined));
+    }
+  }, [sessionId, consumePendingPrompt, seedPrefill]);
 
   // The persisted turns of the active session, ordered by ascending `seq` so
   // the transcript reads oldest-first. Deliberately not `orderedData`, which
@@ -391,10 +507,32 @@ const AIChatPanel = observer(function AIChatPanel({
           role: message.role,
           content: message.content,
           status: message.status,
+          digest: message.toolCallDigest,
+          citationMiss: message.citationMiss,
         }))
     : [];
 
   const turns: TranscriptTurn[] = mergeTurns(storedTurns, pending);
+
+  // The turn a lost-persist failure refers to: the last answer the user can
+  // still read. A trailing empty assistant turn (never stored, never filled)
+  // carries no answer to mark, so the marker stays with the content that was.
+  const lastAnswerIndex = turns.reduce(
+    (last, turn, index) => (turn.role === "assistant" && turn.content ? index : last),
+    -1
+  );
+
+  // The prompt a Retry resends: the failed turn's own text, read off the
+  // transcript and never the composer. A busy refusal puts that text back in
+  // the composer, so whatever the user edits there afterwards must not change
+  // what Retry sends.
+  const retryPrompt =
+    error && RetryableErrorKinds.has(error.kind)
+      ? turns.reduce(
+          (last, turn) => (turn.role === "user" ? turn.content : last),
+          ""
+        )
+      : "";
 
   const handleNewChat = React.useCallback(() => {
     stopTurn();
@@ -464,7 +602,8 @@ const AIChatPanel = observer(function AIChatPanel({
    */
   const sendTurn = async (
     content: string,
-    restoreOnBusy = false
+    restoreOnBusy = false,
+    documentId: string | null = null
   ): Promise<TurnOutcome> => {
     setPending([
       { role: "user", content },
@@ -501,6 +640,7 @@ const AIChatPanel = observer(function AIChatPanel({
       // very first send. The client is a frame source only — the committed
       // history stays in the store and is merged in for rendering.
       const connection = createAiChatConnection({
+        documentId: documentId ?? undefined,
         onKind: (kind) => {
           observedKind = kind;
         },
@@ -578,11 +718,37 @@ const AIChatPanel = observer(function AIChatPanel({
           setInput(content);
           writeDraft(content, targetSessionId);
           flushDrafts();
+          if (prefillDocumentIdRef.current) {
+            restorePendingPrompt({
+              prompt: content,
+              documentId: prefillDocumentIdRef.current,
+            });
+          }
         }
 
         // Aborts and every other failure keep the text out of the composer:
         // those turns really were sent, so the server may already have stored
         // them, and echoing the text back would invite a duplicate turn.
+        setError(toAiChatError(undefined, { kind: observedKind }));
+        return "failed";
+      }
+
+      // A grounding refusal reaches the client the same way: a completed
+      // synthetic run whose header is the only signal. Unlike busy, the server
+      // has already stored both the question and the refusal row, so the text
+      // is not put back in the composer — it is already in the transcript, and
+      // a submit from the composer would store a second copy of that turn.
+      // Retry reads the refused turn's own prompt off the transcript instead.
+      if (observedKind === "refusal") {
+        setError(toAiChatError(undefined, { kind: observedKind }));
+        return "failed";
+      }
+
+      // A failure before the stream began is the same shape as busy: a
+      // complete synthetic run whose header is the only signal. Nothing was
+      // stored and the provider's own message never reaches the client, so the
+      // banner carries the fixed copy instead.
+      if (observedKind === "upstream_unavailable") {
         setError(toAiChatError(undefined, { kind: observedKind }));
         return "failed";
       }
@@ -622,13 +788,20 @@ const AIChatPanel = observer(function AIChatPanel({
    * stops the drain so a broken request can never fire a backlog.
    *
    * @param first the message the user just submitted.
+   * @param documentId the document the submitted message references, if any.
    */
-  const runTurns = async (first: string) => {
+  const runTurns = async (first: string, documentId?: string | null) => {
     let next: string | undefined = first;
     let isSubmittedTurn = true;
 
     while (next !== undefined) {
-      const outcome = await sendTurn(next, isSubmittedTurn);
+      // Only the turn the prefill was spent on references the document; a
+      // drained queue item is a plain question.
+      const outcome = await sendTurn(
+        next,
+        isSubmittedTurn,
+        isSubmittedTurn ? documentId : null
+      );
       isSubmittedTurn = false;
       const following = queueRef.current[0];
 
@@ -646,6 +819,24 @@ const AIChatPanel = observer(function AIChatPanel({
       replaceQueue(queueRef.current.slice(1));
       next = following.content;
     }
+  };
+
+  /**
+   * Sends `content` as the next turn, taking it out of the composer and its
+   * draft first and running it through the same turn loop. The composer and
+   * Retry both go through here so neither can grow its own pipeline; a retry
+   * hands it the failed turn's own text, never the composer buffer.
+   *
+   * @param content the message to send.
+   */
+  const sendPrompt = async (content: string) => {
+    setInput("");
+    // The message is leaving the composer as a turn, so it must not also come
+    // back as a draft for this conversation. The prefill is spent once sent.
+    clearDraft(sessionId ?? undefined);
+    const documentId = prefillDocumentIdRef.current;
+    prefillDocumentIdRef.current = null;
+    await runTurns(content, documentId);
   };
 
   const handleSubmit = async (ev: React.FormEvent<HTMLFormElement>) => {
@@ -678,11 +869,17 @@ const AIChatPanel = observer(function AIChatPanel({
       stopTurn();
     }
 
-    setInput("");
-    // The message is leaving the composer as a turn, so it must not also come
-    // back as a draft for this conversation.
-    clearDraft(sessionId ?? undefined);
-    await runTurns(content);
+    await sendPrompt(content);
+  };
+
+  // One more try at the failed turn, user-initiated only: nothing here fires on
+  // its own, so a refusal stays refused until the user asks again.
+  const handleRetry = () => {
+    if (!retryPrompt || isStreaming) {
+      return;
+    }
+
+    void sendPrompt(retryPrompt);
   };
 
   /**
@@ -695,6 +892,15 @@ const AIChatPanel = observer(function AIChatPanel({
       replaceQueue(queueRef.current.filter((item) => item.id !== id));
     },
     [replaceQueue]
+  );
+
+  const handleStarterPrompt = React.useCallback(
+    (prompt: string) => {
+      setInput(prompt);
+      writeDraft(prompt, sessionId ?? undefined);
+      inputRef.current?.focus();
+    },
+    [sessionId]
   );
 
   const handleChange = React.useCallback(
@@ -754,9 +960,24 @@ const AIChatPanel = observer(function AIChatPanel({
       <Container column>
         <Transcript ref={transcriptRef} data-testid="ai-chat-transcript">
           {turns.length === 0 && (
-            <EmptyText type="secondary" size="small">
-              {t("Ask anything about your workspace")}
-            </EmptyText>
+            <>
+              <EmptyText type="secondary" size="small">
+                {t("Ask anything about your workspace")}
+              </EmptyText>
+              <StarterList data-testid="ai-chat-starters">
+                {StarterPrompts.map((prompt) => (
+                  <StarterButton
+                    key={prompt}
+                    type="button"
+                    neutral
+                    onClick={() => handleStarterPrompt(prompt)}
+                    data-testid="ai-chat-starter"
+                  >
+                    {t(prompt)}
+                  </StarterButton>
+                ))}
+              </StarterList>
+            </>
           )}
           {turns.map((turn, index) => {
             const isLast = index === turns.length - 1;
@@ -771,12 +992,18 @@ const AIChatPanel = observer(function AIChatPanel({
               turn.role === "assistant" &&
               !turn.content &&
               !turn.toolCalls?.length &&
+              !turn.digest?.toolCalls?.length &&
+              !turn.citationMiss &&
               !isStreamingAssistant
             ) {
               return null;
             }
 
             const marker = turnMarker(turn, t);
+
+            const toolCalls = turn.toolCalls?.length
+              ? turn.toolCalls
+              : digestToolCalls(turn.digest);
 
             return (
               <Message
@@ -798,7 +1025,7 @@ const AIChatPanel = observer(function AIChatPanel({
                     <ReasoningBody>{reasoning}</ReasoningBody>
                   </ReasoningDisclosure>
                 )}
-                {turn.toolCalls?.map((toolCall) => (
+                {toolCalls.map((toolCall) => (
                   <ToolCallCard key={toolCall.id} toolCall={toolCall} />
                 ))}
                 {turn.role === "assistant" ? (
@@ -817,6 +1044,18 @@ const AIChatPanel = observer(function AIChatPanel({
                     {marker.label}
                   </TurnMarker>
                 )}
+                {turn.role === "assistant" && turn.citationMiss && (
+                  <NoSourceNote data-testid="ai-chat-no-source">
+                    {t("No sources found")}
+                  </NoSourceNote>
+                )}
+                {turn.role === "assistant" &&
+                  index === lastAnswerIndex &&
+                  error?.kind === "persistence" && (
+                    <NoSourceNote data-testid="ai-chat-not-saved">
+                      {t("Not saved")}
+                    </NoSourceNote>
+                  )}
               </Message>
             );
           })}
@@ -859,16 +1098,31 @@ const AIChatPanel = observer(function AIChatPanel({
         </TurnDisclosure>
 
         {error && (
-          <ErrorNotice data-testid="ai-chat-error">
+          <ErrorNotice data-testid="ai-chat-error" role="alert">
             <Text type="danger" size="small">
               {errorText(error, t)}
             </Text>
           </ErrorNotice>
         )}
 
+        {retryPrompt && (
+          <RetryRow hidden={isStreaming}>
+            <Button
+              type="button"
+              neutral
+              disabled={isStreaming}
+              onClick={handleRetry}
+              data-testid="ai-chat-retry"
+            >
+              {t("Retry")}
+            </Button>
+          </RetryRow>
+        )}
+
         <Composer ref={formRef} onSubmit={handleSubmit}>
           <Input
             type="text"
+            ref={inputRef}
             value={input}
             placeholder={t("Ask a question…")}
             onChange={handleChange}
@@ -970,7 +1224,8 @@ function toolValue(value: unknown): string {
  */
 function ToolCallCard({ toolCall }: { toolCall: ToolCallView }) {
   const { t } = useTranslation();
-  const isComplete = toolCall.output !== undefined;
+  const isComplete = toolCall.complete ?? toolCall.output !== undefined;
+  const hasOutput = toolCall.output !== undefined;
 
   return (
     <ToolCall data-testid="ai-chat-tool-call">
@@ -988,14 +1243,14 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCallView }) {
           </ToolCallValue>
         </ToolCallField>
       )}
-      {isComplete ? (
+      {hasOutput ? (
         <ToolCallField>
           <ToolCallLabel>{t("Output")}</ToolCallLabel>
           <ToolCallValue data-testid="ai-chat-tool-output">
             {toolValue(toolCall.output)}
           </ToolCallValue>
         </ToolCallField>
-      ) : (
+      ) : isComplete ? null : (
         <ToolCallPending data-testid="ai-chat-tool-pending" role="status">
           <Spinner aria-hidden />
           {t("Waiting for result…")}
@@ -1215,6 +1470,34 @@ const EmptyText = styled(Text)`
   margin-top: 24px;
 `;
 
+const StarterList = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 12px;
+`;
+
+const StarterButton = styled(Button)`
+  justify-content: flex-start;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+
+  > span {
+    white-space: normal;
+    text-align: left;
+  }
+`;
+
+const NoSourceNote = styled.span`
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: ${s("textTertiary")};
+`;
+
 const Message = styled.div<{ $role: "user" | "assistant" }>`
   /* Plain-text rendering with preserved newlines – intentional for the
      transport spike, which does not yet render Markdown. */
@@ -1264,6 +1547,13 @@ const ErrorNotice = styled.div`
   border-radius: 6px;
   background: ${(props) => props.theme.sidebarBackground};
   border: 1px solid ${(props) => props.theme.danger};
+`;
+
+const RetryRow = styled.div`
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 16px 8px;
+  flex-shrink: 0;
 `;
 
 const TurnDisclosure = styled(Text)`
