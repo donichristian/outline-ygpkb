@@ -1318,17 +1318,22 @@ const ExternalLink = styled.a`
 `;
 
 /**
- * A single link token – an absolute http(s) URL or an in-app document path –
- * up to the first whitespace. The capture group keeps the match in the output
- * of `String.prototype.split`, which otherwise drops it.
+ * A single link token – an absolute http(s) URL (up to the first whitespace)
+ * or an in-app document path (only the characters that can appear in a
+ * document route, so trailing punctuation or a following word is not
+ * swallowed). The capture group keeps the match in the output of
+ * `String.prototype.split`, which otherwise drops it.
  */
-const UrlPattern = /(https?:\/\/\S+|\/doc\/\S+)/;
+const UrlPattern = /(https?:\/\/\S+|\/doc\/[\w-]+)/;
 
 /** Markdown emphasis and code markers, dropped from rendered output. */
 const MarkdownMarkers = /\*\*|__|`{1,3}|~~/g;
 
-/** Sentence punctuation that ends a URL's token but not the URL itself. */
-const TrailingPunctuation = /[)\].,;:!?"'»]+$/;
+/**
+ * Sentence punctuation that ends a URL's token but not the URL itself – ASCII
+ * marks plus the CJK/fullwidth terminators that commonly follow a citation.
+ */
+const TrailingPunctuation = /[)\].,;:!?"'»。，、；：！？」』）】》]+$/;
 
 /**
  * Resolves an in-app URL to a router path. A URL on this origin resolves to its
