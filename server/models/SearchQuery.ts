@@ -53,6 +53,8 @@ class SearchQuery extends Model<
    * than inserting a new row.
    *
    * @param attrs the attributes of the search to record.
+   * @param attrs.collapse whether to collapse into a recent record; defaults
+   * to true, pass false to always record a new row.
    * @returns the created or updated search query record.
    */
   public static async record(attrs: {
@@ -63,13 +65,23 @@ class SearchQuery extends Model<
     query: string;
     results: number;
     duration: number;
+    collapse?: boolean;
   }): Promise<SearchQuery> {
-    const { userId, teamId, shareId, source, query, results, duration } = attrs;
+    const {
+      userId,
+      teamId,
+      shareId,
+      source,
+      query,
+      results,
+      duration,
+      collapse = true,
+    } = attrs;
 
     // Without a user or share to scope by, collapsing would merge unrelated
     // searches across the team, so only ever record a new row.
     const existing =
-      userId || shareId
+      collapse && (userId || shareId)
         ? await this.findOne({
             where: {
               teamId,

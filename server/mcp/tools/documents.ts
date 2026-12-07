@@ -213,18 +213,17 @@ export function documentTools(server: McpServer, scopes: string[]) {
                   matchedDocuments.map((doc) => doc.id)
                 ),
 
-                // Only record the first page of results to avoid duplicate
-                // records as the client pages through results.
-                effectiveOffset === 0
-                  ? SearchQuery.record({
-                      userId: user.id,
-                      teamId: user.teamId,
-                      source: SearchQuerySource.MCP,
-                      query,
-                      results: total,
-                      duration,
-                    })
-                  : undefined,
+                // Every page writes its own row; offer responses are paged
+                // deliberately rather than a "search as you type" session.
+                SearchQuery.record({
+                  userId: user.id,
+                  teamId: user.teamId,
+                  source: SearchQuerySource.MCP,
+                  query,
+                  results: total,
+                  duration,
+                  collapse: false,
+                }),
               ]);
 
               const presented = await Promise.all(
