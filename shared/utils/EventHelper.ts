@@ -1,5 +1,8 @@
 export class EventHelper {
   public static ACTIVITY_EVENTS = [
+    "ai_chat_messages.create",
+    "ai_chat_sessions.create",
+    "ai_chat_sessions.update",
     "collections.create",
     "collections.delete",
     "collections.move",
