@@ -728,7 +728,62 @@ describe("AIChatPanel", () => {
     cleanup();
   });
 
-  it("shows model reasoning in a loading disclosure, never as the answer", async () => {
+  it("renders a relative document citation as an internal router link", async () => {
+    fakeConnection({
+      deltas: [
+        "See **POS Akademik 01** at /doc/pos-akademik-01-Olc4Zkpd4D",
+      ],
+      question: "hi",
+    });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+
+    const link = query("message-assistant")?.querySelector("a");
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toBe(
+      "/doc/pos-akademik-01-Olc4Zkpd4D"
+    );
+    // A router link keeps the panel mounted: it never opens a new tab.
+    expect(link?.getAttribute("target")).toBeNull();
+    cleanup();
+  });
+
+  it("opens an absolute external citation in a new tab", async () => {
+    fakeConnection({
+      deltas: ["Read https://example.com/source"],
+      question: "hi",
+    });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+
+    const link = query("message-assistant")?.querySelector("a");
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toBe("https://example.com/source");
+    expect(link?.getAttribute("target")).toBe("_blank");
+    cleanup();
+  });
+
+  it("leaves a non-document internal path as plain text", async () => {
+    fakeConnection({
+      deltas: ["Open /settings/profile to change it"],
+      question: "hi",
+    });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+
+    const bubble = query("message-assistant");
+    expect(bubble?.textContent).toContain("/settings/profile");
+    expect(bubble?.querySelector("a")).toBeNull();
+    cleanup();
+  });
+
+  it("shows model reasoning in a collapsed disclosure, never as the answer", async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -749,7 +804,7 @@ describe("AIChatPanel", () => {
     expect(disclosure).not.toBeNull();
     // Collapsed while it streams: the thinking is available, not in the way.
     expect((disclosure as HTMLDetailsElement).open).toBe(false);
-    expect(disclosure?.textContent).toContain("Loading");
+    expect(disclosure?.textContent).toContain("Reasoning");
     expect(disclosure?.textContent).toContain("Let me search the KB");
 
     // The answer span excludes the reasoning: it is a disclosure, not the reply.
@@ -1509,6 +1564,36 @@ describe("AIChatPanel", () => {
     cleanup();
   });
 
+  it("shows the ceiling notice for an over_ceiling response header, with no retry", async () => {
+    fakeConnection({ deltas: [], question: "hi", kind: "over_ceiling" });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+    await flush();
+
+    const notice = query("ai-chat-error");
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain(
+      "This turn is too long for the assistant to process"
+    );
+    // The ceiling has its own copy: it is neither the grounding refusal nor
+    // the generic failure, and the run it names is over.
+    expect(notice?.textContent).not.toContain(
+      "The AI chat request was declined"
+    );
+    expect(notice?.textContent).not.toContain(
+      "Another AI chat response is still in progress"
+    );
+    expect(notice?.textContent).not.toContain(
+      "The AI chat request failed. Try again?"
+    );
+    // Terminal: no retry affordance, and the spinner is gone.
+    expect(query("ai-chat-retry")).toBeNull();
+    expect(query("ai-chat-spinner")).toBeNull();
+    cleanup();
+  });
+
   it("shows the upstream unavailable notice in place of the generic one", async () => {
     const runs = fakeConnection({ deltas: [], kind: "upstream_unavailable" });
 
@@ -1787,6 +1872,95 @@ describe("AIChatPanel", () => {
       sessionId: "session-a",
     });
     expect(panel.transcripts()).toEqual(["question one", "answer one"]);
+    panel.cleanup();
+  });
+
+  it("loads an older page only when the last page was truncated", async () => {
+    const post = vi.mocked(client.post);
+    const storedMessage = (id: string, seq: number, content: string) => ({
+      id,
+      seq,
+      role: seq % 2 === 1 ? "user" : "assistant",
+      content,
+      status: "completed",
+      runId: "run-1",
+      createdAt: "2024-01-01T00:00:00.000Z",
+    });
+    post.mockImplementation((async (
+      path: string,
+      body?: { beforeSeq?: number }
+    ) => {
+      if (path === "/ai.sessions.list") {
+        return {
+          data: {
+            sessions: [
+              {
+                id: "session-a",
+                title: "Long conversation",
+                createdAt: "2024-01-01T00:00:00.000Z",
+                updatedAt: "2024-01-02T00:00:00.000Z",
+              },
+            ],
+          },
+        };
+      }
+      if (path === "/ai.messages.list") {
+        if (body?.beforeSeq === 3) {
+          return {
+            data: {
+              messages: [
+                storedMessage("m2", 2, "answer one"),
+                storedMessage("m1", 1, "question one"),
+              ],
+              truncated: false,
+            },
+          };
+        }
+        return {
+          data: {
+            messages: [
+              storedMessage("m4", 4, "answer two"),
+              storedMessage("m3", 3, "question two"),
+            ],
+            truncated: true,
+            cursor: 3,
+          },
+        };
+      }
+      return defaultPost(path);
+    }) as never);
+
+    const rootStore = new RootStore();
+    rootStore.aiChatSessions.add({
+      id: "session-a",
+      title: "Long conversation",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z",
+    } as never);
+    rootStore.aiChatSessions.setSelectedSessionId("session-a");
+
+    const panel = renderPanel(rootStore);
+    await flush();
+
+    expect(panel.query("ai-chat-load-earlier")).not.toBeNull();
+    expect(panel.transcripts()).toEqual(["question two", "answer two"]);
+
+    await panel.click(panel.query("ai-chat-load-earlier"));
+    await flush();
+
+    expect(post).toHaveBeenCalledWith("/ai.messages.list", {
+      sessionId: "session-a",
+      beforeSeq: 3,
+    });
+    expect(panel.transcripts()).toEqual([
+      "question one",
+      "answer one",
+      "question two",
+      "answer two",
+    ]);
+
+    // The older page closed the cursor, so the control goes away.
+    expect(panel.query("ai-chat-load-earlier")).toBeNull();
     panel.cleanup();
   });
 
