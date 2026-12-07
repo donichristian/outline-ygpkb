@@ -12,7 +12,11 @@ import { Op, QueryTypes, Sequelize } from "sequelize";
 import type { Filter } from "@shared/helpers/FilterHelper";
 import type { SearchableModel } from "@shared/types";
 import { DirectionFilter, SortFilter } from "@shared/types";
-import { regexIndexOf, regexLastIndexOf } from "@shared/utils/string";
+import {
+  isUntokenizableScript,
+  regexIndexOf,
+  regexLastIndexOf,
+} from "@shared/utils/string";
 import { getUrls } from "@shared/utils/urls";
 import { ValidationError } from "@server/errors";
 import { createContext } from "@server/context";
@@ -25,6 +29,7 @@ import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import {
   buildSearchWhere,
   collectEqValues,
+  hasFieldInFilter,
 } from "@server/models/helpers/Filters";
 import { sequelizeReadOnly } from "@server/storage/database";
 import { QueryHelper } from "@server/storage/QueryHelper";
@@ -297,6 +302,8 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
         results: search.results,
         documents,
         count,
+        snippetMinWords: options.snippetMinWords,
+        snippetMaxWords: options.snippetMaxWords,
       });
     } catch (err) {
       if (
@@ -401,6 +408,8 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
         results: search.results,
         documents,
         count,
+        snippetMinWords: options.snippetMinWords,
+        snippetMaxWords: options.snippetMaxWords,
       });
     } catch (err) {
       if (
@@ -465,8 +474,15 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
   private static async rankedSearch(
     options: RankedSearchOptions
   ): Promise<RankedSearch> {
-    const search = await PostgresSearchProvider.runRankedSearch(options);
     const { query } = options;
+
+    // Scripts without word breaks degrade to a single unmatchable tsquery
+    // term, so match them as plain substrings instead.
+    if (query && isUntokenizableScript(query)) {
+      return PostgresSearchProvider.runSubstringSearch(options);
+    }
+
+    const search = await PostgresSearchProvider.runRankedSearch(options);
 
     if (search.results.length || !query || query.includes('"')) {
       return search;
@@ -506,6 +522,42 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
       ...options,
       query: [`"${text}"`, ...urls].join(" "),
     });
+  }
+
+  /**
+   * Runs the search as a substring match over the raw query. There is no term
+   * ranking to sort by, so results fall back to recency order.
+   *
+   * @param options the ranked search options.
+   * @returns the matched documents in recency order.
+   */
+  private static async runSubstringSearch({
+    where,
+    query,
+    limit,
+    offset,
+  }: RankedSearchOptions): Promise<RankedSearch> {
+    const substringWhere: SearchWhere = {
+      ...where,
+      [Op.and]: [
+        ...where[Op.and],
+        PostgresSearchProvider.buildContainsMatch(query ?? ""),
+      ],
+    };
+    const results = await PostgresSearchProvider.findRankedResults({
+      findOptions: {
+        attributes: ["id", [Sequelize.literal("0"), "searchRanking"]],
+        order: [
+          [SortFilter.UpdatedAt, DirectionFilter.DESC],
+          ["id", DirectionFilter.DESC],
+        ],
+      },
+      where: substringWhere,
+      limit,
+      offset,
+    });
+
+    return { query, results, where: substringWhere };
   }
 
   /**
@@ -676,10 +728,18 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
       }
     }
 
+    // Break ties deterministically so repeated calls return a stable order.
+    order.push(["id", DirectionFilter.DESC]);
+
     return { attributes, replacements, order };
   }
 
-  private static buildResultContext(document: Document, query: string) {
+  private static buildResultContext(
+    document: Document,
+    query: string,
+    snippetMinWords?: number,
+    snippetMaxWords?: number
+  ) {
     // Reset regex lastIndex to avoid state issues with global regex
     PostgresSearchProvider.QUOTED_QUERY_REGEX.lastIndex = 0;
     const quotedQueries = Array.from(
@@ -708,19 +768,82 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
 
     // chop text around the first match, prefer the first full match if possible.
     const fullMatchIndex = text.search(fullMatchRegex);
-    const offsetStartIndex =
-      (fullMatchIndex >= 0 ? fullMatchIndex : text.search(highlightRegex)) - 65;
-    const startIndex = Math.max(
-      0,
-      offsetStartIndex <= 0
-        ? 0
-        : regexIndexOf(text, breakCharsRegex, offsetStartIndex)
-    );
-    // Ends on the last word boundary within the window, or at the window
-    // itself when the text has none.
-    const maxEndIndex = Math.min(text.length, startIndex + 250);
-    const breakIndex = regexLastIndexOf(text, breakCharsRegex, maxEndIndex);
-    const endIndex = breakIndex > startIndex ? breakIndex : maxEndIndex;
+    const matchIndex =
+      fullMatchIndex >= 0 ? fullMatchIndex : text.search(highlightRegex);
+
+    let startIndex: number;
+    let endIndex: number;
+
+    if (snippetMinWords === undefined && snippetMaxWords === undefined) {
+      const offsetStartIndex = matchIndex - 65;
+      startIndex = Math.max(
+        0,
+        offsetStartIndex <= 0
+          ? 0
+          : regexIndexOf(text, breakCharsRegex, offsetStartIndex)
+      );
+      // Ends on the last word boundary within the window, or at the window
+      // itself when the text has none.
+      const maxEndIndex = Math.min(text.length, startIndex + 250);
+      const breakIndex = regexLastIndexOf(text, breakCharsRegex, maxEndIndex);
+      endIndex = breakIndex > startIndex ? breakIndex : maxEndIndex;
+    } else {
+      // Bound the snippet by word count instead of a fixed character window.
+      // Without a maximum, the minimum is the whole bound.
+      const maxWords = Math.max(1, snippetMaxWords ?? snippetMinWords ?? 30);
+      const wordRegex = new RegExp(
+        `[^${breakCharsRegex.source.slice(1, -1)}]+`,
+        "gu"
+      );
+      const words: { start: number; end: number }[] = [];
+      for (const word of text.matchAll(wordRegex)) {
+        const start = word.index ?? 0;
+        words.push({ start, end: start + word[0].length });
+      }
+
+      if (words.length === 0) {
+        return "";
+      }
+
+      // The match may span several words, so keep all of them in the window.
+      const matchLength =
+        fullMatchIndex >= 0
+          ? (fullMatchRegex.exec(text)?.[0].length ?? 0)
+          : (highlightRegex.exec(text)?.[0].length ?? 0);
+      const matchEnd = matchIndex >= 0 ? matchIndex + matchLength : 0;
+      let firstWordIndex = words.findIndex((word) => word.end > matchIndex);
+      if (firstWordIndex === -1) {
+        firstWordIndex = words.length - 1;
+      }
+      let lastWordIndex = firstWordIndex;
+      while (
+        lastWordIndex + 1 < words.length &&
+        words[lastWordIndex + 1].start < matchEnd
+      ) {
+        lastWordIndex += 1;
+      }
+
+      // Center the match in the window, then shift it back inside the text.
+      const matchWordCount = lastWordIndex - firstWordIndex + 1;
+      const targetWords = Math.max(
+        Math.min(maxWords, words.length),
+        matchWordCount
+      );
+      let windowStart = Math.max(
+        0,
+        firstWordIndex - Math.floor((targetWords - matchWordCount) / 2)
+      );
+      let windowEnd = windowStart + targetWords - 1;
+      if (windowEnd >= words.length) {
+        windowEnd = words.length - 1;
+        windowStart = Math.max(0, windowEnd - targetWords + 1);
+      }
+
+      // Words are delimited by break characters, so the slice starts on the
+      // break before the first word and ends on the last word.
+      startIndex = windowStart > 0 ? words[windowStart].start - 1 : 0;
+      endIndex = words[windowEnd].end;
+    }
 
     // Highlight after slicing, as the inserted tags shift every index that
     // follows an earlier match.
@@ -751,6 +874,10 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
 
   private static async buildWhere(model: User | Team, options: SearchOptions) {
     const teamId = model instanceof Team ? model.id : model.teamId;
+    const filter = options.filter;
+    const includesTemplates = filter
+      ? hasFieldInFilter(filter, "templateId")
+      : false;
     const where: SearchWhere = {
       teamId,
       [Op.or]: [],
@@ -759,7 +886,9 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
           deletedAt: {
             [Op.eq]: null,
           },
-          template: false,
+          // Templates are hidden unless the caller explicitly filters on
+          // templateId, the only way to ask for a template row.
+          ...(includesTemplates ? {} : { template: false }),
           sourceMetadata: {
             trial: {
               [Op.is]: null,
@@ -768,8 +897,6 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
         },
       ],
     };
-
-    const filter = options.filter;
 
     // A document is visible if any of:
     //
@@ -930,11 +1057,15 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
     results,
     documents,
     count,
+    snippetMinWords,
+    snippetMaxWords,
   }: {
     query?: string;
     results: RankedDocument[];
     documents: Document[];
     count: number;
+    snippetMinWords?: number;
+    snippetMaxWords?: number;
   }): SearchResponse {
     return {
       results: compact(
@@ -952,7 +1083,12 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
           return {
             ranking: result.dataValues.searchRanking,
             context: query
-              ? PostgresSearchProvider.buildResultContext(document, query)
+              ? PostgresSearchProvider.buildResultContext(
+                  document,
+                  query,
+                  snippetMinWords,
+                  snippetMaxWords
+                )
               : undefined,
             document,
           };

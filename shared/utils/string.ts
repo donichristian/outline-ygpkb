@@ -77,3 +77,51 @@ export const regexLastIndexOf = function (
 
   return lastSuccess;
 };
+
+/**
+ * The scripts this codebase cannot tokenize: they are written without spaces
+ * between words, while `buildProbeQuery` splits the prompt on whitespace and
+ * drops any term shorter than two characters. A whole sentence in one of these
+ * scripts therefore arrives as a single long "word" that a lexical `tsquery`
+ * cannot match, so the gate refuses it for a reason that has nothing to do with
+ * the workspace.
+ */
+const WhitespaceFreeScript =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Khmer}\p{Script=Lao}\p{Script=Myanmar}]/u;
+
+/**
+ * The share of letters that must belong to a whitespace-free script for the
+ * prompt to be classified as one. Pinned at 50%: a plain majority, so an even
+ * split between scripts is *not* classified as whitespace-free. The threshold is
+ * a pinned decision rather than a tuned constant – the goal is to make the
+ * ceiling measurable in logs, not to maximize classification accuracy.
+ */
+const UntokenizableScriptRatio = 0.5;
+
+/**
+ * Reports whether a prompt is written in a script the term extractor cannot
+ * tokenize. The extractor splits on whitespace (`buildProbeQuery`), so a
+ * whitespace-free script degrades to one long unmatchable "word". The caller
+ * uses it to route such a prompt to retrieval over the raw text instead of the
+ * extracted query; the retrieval result alone decides whether the prompt is
+ * grounded.
+ *
+ * @param normalizedPrompt the prompt as returned by `normalize` – never raw user
+ *   text, because the ratio is measured over letters and raw text still carries
+ *   punctuation and the like.
+ * @returns true when whitespace-free-script letters are at least 50% of all
+ *   letters in the prompt, false otherwise.
+ */
+export function isUntokenizableScript(normalizedPrompt: string): boolean {
+  const letters = normalizedPrompt.match(/\p{L}/gu) ?? [];
+
+  if (!letters.length) {
+    return false;
+  }
+
+  const untokenizable = letters.filter((letter) =>
+    WhitespaceFreeScript.test(letter)
+  ).length;
+
+  return untokenizable / letters.length >= UntokenizableScriptRatio;
+}
