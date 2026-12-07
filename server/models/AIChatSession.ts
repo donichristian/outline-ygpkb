@@ -69,7 +69,7 @@ class AIChatSession extends IdModel<
   @Column(DataType.UUID)
   teamId: string;
 
-  @BelongsTo(() => User, "userId")
+  @BelongsTo(() => User, { foreignKey: "userId", onDelete: "CASCADE" })
   user: User;
 
   @ForeignKey(() => User)
