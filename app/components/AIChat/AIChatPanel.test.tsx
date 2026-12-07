@@ -750,6 +750,29 @@ describe("AIChatPanel", () => {
     cleanup();
   });
 
+  it("ends a relative citation before CJK punctuation so following text is not swallowed", async () => {
+    fakeConnection({
+      deltas: [
+        "来源: [关于雅加达分校学费缴纳期限的通知](/doc/guan-yu-ya-jia-da-fen-xiao-xue-fei-jiao-na-qi-xian-de-tong-zhi-WerioAPLQx)。另见 [伪造外部引用]()",
+      ],
+      question: "hi",
+    });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+
+    const bubble = query("message-assistant");
+    const link = bubble?.querySelector("a");
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toBe(
+      "/doc/guan-yu-ya-jia-da-fen-xiao-xue-fei-jiao-na-qi-xian-de-tong-zhi-WerioAPLQx"
+    );
+    // The CJK terminator and the text after it stay outside the anchor.
+    expect(bubble?.textContent).toContain(")。另见");
+    cleanup();
+  });
+
   it("opens an absolute external citation in a new tab", async () => {
     fakeConnection({
       deltas: ["Read https://example.com/source"],
