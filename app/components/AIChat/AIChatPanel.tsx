@@ -294,6 +294,8 @@ function errorText(error: AiChatError, t: (key: string) => string): string {
       return t("The AI chat response could not be read");
     case "refusal":
       return t("The AI chat request was declined");
+    case "over_ceiling":
+      return t("This turn is too long for the assistant to process");
     case "aborted":
       return t("The AI chat request was canceled");
     default:
@@ -514,6 +516,23 @@ const AIChatPanel = observer(function AIChatPanel({
 
   const turns: TranscriptTurn[] = mergeTurns(storedTurns, pending);
 
+  // Older pages stay behind the cursor the server returned, so the control
+  // exists only when the last page said more turns are available.
+  const canLoadEarlier = !!sessionId && aiChatMessages.isTruncated(sessionId);
+
+  const handleLoadEarlier = React.useCallback(() => {
+    if (!sessionId) {
+      return;
+    }
+
+    // A failure is swallowed like the initial read: the rows a slow request
+    // returns still land in the store, and the control stays until they do.
+    void aiChatMessages.loadOlder(sessionId).then(
+      () => undefined,
+      () => undefined
+    );
+  }, [aiChatMessages, sessionId]);
+
   // The turn a lost-persist failure refers to: the last answer the user can
   // still read. A trailing empty assistant turn (never stored, never filled)
   // carries no answer to mark, so the marker stays with the content that was.
@@ -552,16 +571,17 @@ const AIChatPanel = observer(function AIChatPanel({
   );
 
   // Keep the transcript pinned to the latest message as it grows. Keyed on the
-  // transcript's length and its last turn's text, not on `turns` itself: that
-  // array is rebuilt every render (it is derived from the observable store), so
-  // it can never be a stable dependency.
-  const lastTurnText = turns.length ? turns[turns.length - 1].content : "";
+  // last turn rather than the transcript's length: loading an older page
+  // prepends turns without moving the end, and scrolling to the bottom then
+  // would throw the reader away from the turns they just loaded.
+  const lastTurn = turns.length ? turns[turns.length - 1] : undefined;
+  const lastTurnKey = `${lastTurn?.seq ?? "pending"}:${lastTurn?.content ?? ""}`;
   React.useEffect(() => {
     const el = transcriptRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [turns.length, lastTurnText]);
+  }, [lastTurnKey]);
 
   const handleStop = stopTurn;
 
@@ -741,6 +761,17 @@ const AIChatPanel = observer(function AIChatPanel({
       // Retry reads the refused turn's own prompt off the transcript instead.
       if (observedKind === "refusal") {
         setError(toAiChatError(undefined, { kind: observedKind }));
+        return "failed";
+      }
+
+      // The per-turn token ceiling refuses before the provider is contacted,
+      // the same shape as a grounding refusal: a completed synthetic run whose
+      // header is the only signal, with both rows already stored. It carries
+      // its own copy, never the refusal's, and it is terminal: the spinner is
+      // cleared here and no retry can shorten the turn the user already sent.
+      if (observedKind === "over_ceiling") {
+        setError(toAiChatError(undefined, { kind: observedKind }));
+        setIsStreaming(false);
         return "failed";
       }
 
@@ -959,6 +990,18 @@ const AIChatPanel = observer(function AIChatPanel({
     >
       <Container column>
         <Transcript ref={transcriptRef} data-testid="ai-chat-transcript">
+          {canLoadEarlier && (
+            <LoadEarlierRow>
+              <Button
+                type="button"
+                neutral
+                onClick={handleLoadEarlier}
+                data-testid="ai-chat-load-earlier"
+              >
+                {t("Load earlier")}
+              </Button>
+            </LoadEarlierRow>
+          )}
           {turns.length === 0 && (
             <>
               <EmptyText type="secondary" size="small">
@@ -1016,12 +1059,12 @@ const AIChatPanel = observer(function AIChatPanel({
                   <Spinner
                     data-testid="ai-chat-spinner"
                     role="status"
-                    aria-label={t("Loading")}
+                    aria-label={t("Reasoning")}
                   />
                 )}
                 {isStreamingAssistant && reasoning.trim() && (
                   <ReasoningDisclosure data-testid="ai-chat-reasoning">
-                    <summary>{`${t("Loading")}…`}</summary>
+                    <summary>{`${t("Reasoning")}…`}</summary>
                     <ReasoningBody>{reasoning}</ReasoningBody>
                   </ReasoningDisclosure>
                 )}
@@ -1275,10 +1318,11 @@ const ExternalLink = styled.a`
 `;
 
 /**
- * A single http(s) URL, up to the first whitespace. The capture group keeps the
- * match in the output of `String.prototype.split`, which otherwise drops it.
+ * A single link token – an absolute http(s) URL or an in-app document path –
+ * up to the first whitespace. The capture group keeps the match in the output
+ * of `String.prototype.split`, which otherwise drops it.
  */
-const UrlPattern = /(https?:\/\/\S+)/;
+const UrlPattern = /(https?:\/\/\S+|\/doc\/\S+)/;
 
 /** Markdown emphasis and code markers, dropped from rendered output. */
 const MarkdownMarkers = /\*\*|__|`{1,3}|~~/g;
@@ -1322,7 +1366,9 @@ function renderAnswer(content: string): React.ReactNode {
   const cleaned = content.replace(MarkdownMarkers, "");
 
   return cleaned.split(UrlPattern).map((part, index) => {
-    if (!/^https?:\/\//.test(part)) {
+    const isAbsolute = /^https?:\/\//.test(part);
+
+    if (!isAbsolute && !part.startsWith("/doc/")) {
       return part;
     }
 
@@ -1333,14 +1379,18 @@ function renderAnswer(content: string): React.ReactNode {
       return part;
     }
 
-    const path = internalPath(url);
+    // A relative document path already is the router path; an absolute URL is
+    // resolved only when it points back at this origin.
+    const path = isAbsolute ? internalPath(url) : url;
 
     return (
       <React.Fragment key={index}>
         {path ? (
           <InternalLink to={path}>{url}</InternalLink>
         ) : (
-          <ExternalLink href={url}>{url}</ExternalLink>
+          <ExternalLink href={url} target="_blank" rel="noopener noreferrer">
+            {url}
+          </ExternalLink>
         )}
         {trailing}
       </React.Fragment>
@@ -1468,6 +1518,11 @@ const EmptyText = styled(Text)`
   color: ${s("textTertiary")};
   text-align: center;
   margin-top: 24px;
+`;
+
+const LoadEarlierRow = styled.div`
+  display: flex;
+  justify-content: center;
 `;
 
 const StarterList = styled.div`

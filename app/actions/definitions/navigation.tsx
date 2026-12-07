@@ -15,7 +15,6 @@ import {
   ImportIcon,
   SparklesIcon,
 } from "outline-icons";
-import { TeamPreference } from "@shared/types";
 import { UrlHelper } from "@shared/utils/UrlHelper";
 import { isMac } from "@shared/utils/browser";
 import stores from "~/stores";
@@ -195,8 +194,7 @@ export const openAIChat = createAction({
   keywords: "assistant ask ai chat",
   section: NavigationSection,
   icon: <SparklesIcon />,
-  visible: ({ stores }) =>
-    !!stores.auth.team?.getPreference(TeamPreference.AIChat),
+  visible: ({ stores }) => !!stores.auth.team?.aiChatAvailable,
   perform: () => openAIChatPanel(),
 });
 

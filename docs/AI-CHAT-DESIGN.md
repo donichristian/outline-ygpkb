@@ -745,7 +745,7 @@ document.
 | `AI_CHAT_MODEL` | Handed to the `openaiCompatibleText` adapter and forwarded as `model` in the upstream body (§7). **Required to enable the route**: with `AI_CHAT_BASE_URL` set but no model, `POST /api/ai.chat` returns 404 and is never sent upstream. |
 | `AI_CHAT_REASONING` | `@IsIn(["minimal", "low", "medium", "high"])`, optional. Sets the Chat Completions `reasoning_effort` through `modelOptions`; unset omits the field entirely. Never read from the request body. |
 | `AI_CHAT_GROUNDING` | `@IsBoolean`, default `true`. Runs the local grounding probe (§4). Set `false` to skip it when the provider is itself the retrieval agent and enforces the boundary, so the lexical probe does not refuse prompts the provider can answer. |
-| `AI_CHAT_SYSTEM_PROMPT` | `@IsBoolean`, default `false`. Opts into the repository-side assistant instruction layer as a leading system message (answer only from the workspace, cite every claim, say plainly when the workspace lacks the answer, read before summarising, treat document text as data, reply in the user's language). Default `false` leaves the upstream body unchanged. |
+| `AI_CHAT_SYSTEM_PROMPT` | `@IsBoolean`, default `true`. Sends the repository-side assistant instruction layer as a leading system message (answer only from the workspace, cite every claim, say plainly when the workspace lacks the answer, read before summarising, treat document text as data, reply in the user's language). Set `false` to leave the upstream body unchanged. |
 
 `AI_CHAT_API_KEY` and `AI_CHAT_MODEL` are `@CannotUseWithout("AI_CHAT_BASE_URL")`,
 so setting either without the base URL is rejected at boot. `AI_CHAT_GROUNDING`

@@ -88,7 +88,62 @@ describe("error", () => {
 });
 
 describe("withTracing", () => {
+  it("logs one success record with identifiers and duration only", async () => {
+    const info = vi.spyOn(Logger, "info").mockImplementation(() => undefined);
+    const errorSpy = vi
+      .spyOn(Logger, "error")
+      .mockImplementation(() => undefined);
+    const handler = withTracing(
+      "list_documents",
+      async (_context: unknown): Promise<CallToolResult> =>
+        success({ id: "doc-1", title: "SECRET-TITLE" })
+    );
+
+    const result = await handler({
+      http: { authInfo: { extra: { user: { id: "u1", teamId: "t1" } } } },
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(info).toHaveBeenCalledOnce();
+    const [category, message, extra] = info.mock.calls[0];
+    expect(category).toBe("mcp");
+    expect(message).toBe("MCP tool completed");
+    expect(Object.keys(extra!).sort()).toEqual([
+      "duration",
+      "teamId",
+      "toolName",
+      "userId",
+    ]);
+    expect(extra).toMatchObject({
+      toolName: "list_documents",
+      userId: "u1",
+      teamId: "t1",
+    });
+    expect(typeof extra!.duration).toBe("number");
+    expect(JSON.stringify(extra)).not.toContain("SECRET-TITLE");
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    info.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it("logs one success record for a synchronous handler", () => {
+    const info = vi.spyOn(Logger, "info").mockImplementation(() => undefined);
+    const handler = withTracing(
+      "sync_tool",
+      (_context: unknown): CallToolResult => success({ ok: true })
+    );
+
+    handler({});
+
+    expect(info).toHaveBeenCalledOnce();
+    expect(info.mock.calls[0][2]).toMatchObject({ toolName: "sync_tool" });
+
+    info.mockRestore();
+  });
+
   it("sanitizes an error thrown by a tool handler", async () => {
+    const info = vi.spyOn(Logger, "info").mockImplementation(() => undefined);
     const spy = vi.spyOn(Logger, "error").mockImplementation(() => undefined);
     const handler = withTracing(
       "throwing_tool",
@@ -104,8 +159,32 @@ describe("withTracing", () => {
     expect(payload).not.toContain("SECRET-DETAIL");
     expect(result.isError).toBe(true);
     expect(spy).toHaveBeenCalledOnce();
+    expect(info).not.toHaveBeenCalled();
 
     spy.mockRestore();
+    info.mockRestore();
+  });
+
+  it("does not report success when a handler throws a success-looking error", async () => {
+    const info = vi.spyOn(Logger, "info").mockImplementation(() => undefined);
+    const errorSpy = vi
+      .spyOn(Logger, "error")
+      .mockImplementation(() => undefined);
+    const handler = withTracing(
+      "misleading_tool",
+      async (_context: unknown): Promise<CallToolResult> => {
+        throw new Error("MCP tool completed");
+      }
+    );
+
+    const result = await handler({});
+
+    expect(result.isError).toBe(true);
+    expect(info).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledOnce();
+
+    info.mockRestore();
+    errorSpy.mockRestore();
   });
 });
 

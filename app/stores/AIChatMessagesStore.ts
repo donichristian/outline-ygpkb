@@ -1,4 +1,4 @@
-import { action, runInAction } from "mobx";
+import { action, observable, runInAction } from "mobx";
 import invariant from "invariant";
 import AIChatMessage from "~/models/AIChatMessage";
 import { client } from "~/utils/ApiClient";
@@ -11,6 +11,12 @@ export type AIChatMessagesListParams = {
   sessionId: string;
   /** Return messages with a lower sequence, for paginating older turns. */
   beforeSeq?: number;
+};
+
+/** The paging state the last page read reported for a session. */
+type AIChatMessagesPaging = {
+  truncated: boolean;
+  cursor?: number;
 };
 
 /** A page of messages, plus the cursor to read older turns with. */
@@ -51,6 +57,44 @@ export default class AIChatMessagesStore extends Store<AIChatMessage> {
   actions = [RPCAction.List];
 
   /**
+   * Whether a session has older messages than the ones already in the store.
+   *
+   * @param sessionId the session to check.
+   * @returns true when `ai.messages.list` reported a truncated page.
+   */
+  isTruncated(sessionId: string): boolean {
+    return this.paging.get(sessionId)?.truncated ?? false;
+  }
+
+  /**
+   * The sequence cursor for a session's next older page.
+   *
+   * @param sessionId the session to read the cursor for.
+   * @returns the `beforeSeq` to send, when the last page reported one.
+   */
+  cursorFor(sessionId: string): number | undefined {
+    return this.paging.get(sessionId)?.cursor;
+  }
+
+  /**
+   * Fetches the next older page through `list`, so older turns and the initial
+   * read share one paging path.
+   *
+   * @param sessionId the session to load older messages for.
+   * @returns the fetched page, or undefined when there is no cursor.
+   */
+  @action
+  async loadOlder(sessionId: string): Promise<AIChatMessagesPage | undefined> {
+    const cursor = this.cursorFor(sessionId);
+
+    if (cursor === undefined) {
+      return undefined;
+    }
+
+    return this.list({ sessionId, beforeSeq: cursor });
+  }
+
+  /**
    * Fetches a page of a session's messages, newest first. Messages are added
    * rather than replaced, so walking the cursor backwards accumulates the
    * conversation in the store.
@@ -76,6 +120,13 @@ export default class AIChatMessagesStore extends Store<AIChatMessage> {
             this.add({ ...message, sessionId: params.sessionId })
         );
 
+        // Keep the page cursor per session: a newest-page read resets it and a
+        // cursor read advances it, so the panel always walks backwards.
+        this.paging.set(params.sessionId, {
+          truncated: res.data.truncated ?? false,
+          cursor: res.data.cursor,
+        });
+
         this.isLoaded = true;
         return {
           messages,
@@ -89,4 +140,7 @@ export default class AIChatMessagesStore extends Store<AIChatMessage> {
       });
     }
   }
+
+  /** The paging state the last `ai.messages.list` reported, per session. */
+  @observable private paging = new Map<string, AIChatMessagesPaging>();
 }

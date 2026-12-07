@@ -771,6 +771,7 @@ describe("POST /api/ai.chat with the assistant instruction layer", () => {
   async function flagOffUpstreamBody(
     user: Awaited<ReturnType<typeof buildUser>>
   ): Promise<ParsedUpstreamBody> {
+    env.AI_CHAT_SYSTEM_PROMPT = false;
     await configureAiChat(user.team);
     await seedReadableDocument(
       user,

@@ -446,6 +446,55 @@ describe("list_documents", () => {
     expect(searchQuery?.query).toEqual("Metaphysics");
   });
 
+  it("records a search query row for every page", async () => {
+    const { user, accessToken } = await buildOAuthUser();
+    const collection = await buildCollection({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+      collectionId: collection.id,
+      title: "Metaphysics",
+    });
+
+    const before = await SearchQuery.count({ where: { teamId: user.teamId } });
+
+    await callMcpTool(server, accessToken, "list_documents", {
+      query: "Metaphysics",
+    });
+    await callMcpTool(server, accessToken, "list_documents", {
+      query: "Metaphysics",
+      offset: 25,
+    });
+
+    const after = await SearchQuery.count({ where: { teamId: user.teamId } });
+    expect(after - before).toEqual(2);
+  });
+
+  it("still collapses app searches for the same query", async () => {
+    const user = await buildUser();
+    await buildDocument({
+      userId: user.id,
+      teamId: user.teamId,
+      title: "Metaphysics",
+    });
+
+    await server.post("/api/documents.search", user, {
+      body: { query: "Metaphysics" },
+    });
+    await server.post("/api/documents.search", user, {
+      body: { query: "Metaphysics" },
+    });
+
+    expect(
+      await SearchQuery.count({
+        where: { teamId: user.teamId, source: SearchQuerySource.App },
+      })
+    ).toEqual(1);
+  });
+
   it("does not record a search query when listing recent documents", async () => {
     const { user, accessToken } = await buildOAuthUser();
     const collection = await buildCollection({

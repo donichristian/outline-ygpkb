@@ -40,6 +40,7 @@ export function presentAIChatMessage(message: AIChatMessage) {
     content: message.content,
     status: message.status,
     runId: message.runId,
+    model: message.model,
     toolCallDigest: message.toolCallDigest,
     citationMiss: message.citationMiss,
     createdAt: message.createdAt,

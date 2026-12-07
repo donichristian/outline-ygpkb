@@ -53,7 +53,6 @@ import {
 } from "@shared/types";
 import { isMobile } from "@shared/utils/browser";
 import { Week } from "@shared/utils/time";
-import { TeamPreference } from "@shared/types";
 import type UserMembership from "~/models/UserMembership";
 import Document from "~/models/Document";
 import { client } from "~/utils/ApiClient";
@@ -1190,7 +1189,7 @@ export const askAIDocument = createAction({
     const document = stores.documents.get(activeDocumentId);
     return (
       !!document?.isActive &&
-      !!stores.auth.team?.getPreference(TeamPreference.AIChat)
+      !!stores.auth.team?.aiChatAvailable
     );
   },
   perform: ({ activeDocumentId, stores, t }) => {

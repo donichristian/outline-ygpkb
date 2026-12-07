@@ -1,4 +1,3 @@
-import { TeamPreference } from "@shared/types";
 import env from "@server/env";
 import { NotFoundError } from "@server/errors";
 import Logger from "@server/logging/Logger";
@@ -17,13 +16,19 @@ import { RateLimiterStrategy } from "@server/utils/RateLimiter";
  * 404 for one that is, which turns the endpoint into an oracle for whether a
  * given session id exists in the workspace.
  *
- * This is the only definition of the gate: it is security-relevant, and a copy
- * in each of the two routers would let a fix to one silently miss the other.
+ * This condition lives on `Team.aiChatAvailable` so the presenter and the SPA
+ * read the same predicate this gate enforces.
  *
  * @param user the requesting user.
  * @throws NotFoundError when the workspace preference is off or no provider is
  * configured.
  */
+export function assertAiChatEnabled(user: User) {
+  if (!user.team.aiChatAvailable) {
+    throw NotFoundError();
+  }
+}
+
 /**
  * The grounding probe bounds as `scope.ts` pins them. Mirrored here because
  * that module keeps both private; a boot log printing its own numbers would
@@ -68,14 +73,4 @@ export function logAiChatGroundingState() {
       rateLimit: `${rateLimit.requests}/${rateLimit.duration}s`,
     }
   );
-}
-
-export function assertAiChatEnabled(user: User) {
-  if (
-    !user.team.getPreference(TeamPreference.AIChat) ||
-    !env.AI_CHAT_BASE_URL ||
-    !env.AI_CHAT_MODEL
-  ) {
-    throw NotFoundError();
-  }
 }

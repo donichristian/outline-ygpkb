@@ -727,6 +727,7 @@ router.post(
         user,
         sessionId: ownedSession?.id,
         runId,
+        model: env.AI_CHAT_MODEL,
         ctx,
         requestId,
         releaseInFlightLock,

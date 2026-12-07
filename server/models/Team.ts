@@ -308,6 +308,21 @@ class Team extends ParanoidModel<
     return this.guestSignin && env.EMAIL_ENABLED;
   }
 
+  /**
+   * Returns whether AI chat is available to this workspace: the workspace
+   * preference is on and the deployment has both a base URL and a model
+   * configured.
+   *
+   * @returns True when AI chat can be used.
+   */
+  get aiChatAvailable(): boolean {
+    return (
+      !!this.getPreference(TeamPreference.AIChat) &&
+      !!env.AI_CHAT_BASE_URL &&
+      !!env.AI_CHAT_MODEL
+    );
+  }
+
   get url() {
     // custom domain
     if (this.domain) {

@@ -1,7 +1,7 @@
 // @vitest-isolate true
 import type { User } from "@server/models";
 import SearchProviderManager from "@server/utils/SearchProviderManager";
-import { isUntokenizableScript } from "./scope";
+import { isUntokenizableScript } from "@shared/utils/string";
 import { findUngroundedReason } from "./scope";
 
 /**

@@ -20,16 +20,23 @@ vi.mock("./tanstack", () => ({
   loadTanstack: () => import("@tanstack/ai"),
 }));
 
-vi.mock("./adapter", () => ({
-  createAiChatAdapter: () =>
-    import("@tanstack/ai-openai/compatible").then((mod) =>
-      mod.openaiCompatibleText("test-model", {
-        api: "chat-completions" as const,
-        baseURL: "http://localhost:20127/v1",
-        apiKey: "test-key",
-      })
-    ),
-}));
+// The real adapter package is compiled on first import. Starting that work
+// inside the first request would charge the cost against the test's 5s budget,
+// so the factory kicks it off while the file is collected instead.
+vi.mock("./adapter", () => {
+  const adapter = import("@tanstack/ai-openai/compatible");
+
+  return {
+    createAiChatAdapter: () =>
+      adapter.then((mod) =>
+        mod.openaiCompatibleText("test-model", {
+          api: "chat-completions" as const,
+          baseURL: "http://localhost:20127/v1",
+          apiKey: "test-key",
+        })
+      ),
+  };
+});
 
 const server = getTestServer();
 
@@ -547,6 +554,7 @@ describe("POST /api/ai.chat with a stored session", () => {
   });
 
   it("grounds on the stored prompt and forwards the committed window upstream", async () => {
+    env.AI_CHAT_SYSTEM_PROMPT = false;
     const user = await buildUser();
     await configureAiChat(user.team);
     await seedReadableDocument(
@@ -594,6 +602,7 @@ describe("POST /api/ai.chat with a stored session", () => {
   });
 
   it("grounds on the stored window when the request carries no messages", async () => {
+    env.AI_CHAT_SYSTEM_PROMPT = false;
     const user = await buildUser();
     await configureAiChat(user.team);
     await seedReadableDocument(
@@ -653,6 +662,7 @@ describe("POST /api/ai.chat with a stored session", () => {
 
 describe("POST /api/ai.chat with an AG-UI parts turn", () => {
   it("stores the flattened text and presents the unchanged message shape", async () => {
+    env.AI_CHAT_SYSTEM_PROMPT = false;
     const user = await buildUser();
     await configureAiChat(user.team);
     await seedReadableDocument(
@@ -709,6 +719,7 @@ describe("POST /api/ai.chat with an AG-UI parts turn", () => {
       content: "What is the payments deployment runbook?",
       status: AIChatMessageStatus.Completed,
       runId: stored.runId,
+      model: null,
       toolCallDigest: stored.toolCallDigest,
       citationMiss: stored.citationMiss,
       createdAt: stored.createdAt,

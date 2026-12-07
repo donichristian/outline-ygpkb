@@ -1,8 +1,13 @@
 import { subMinutes } from "date-fns";
 import type { MockInstance } from "vitest";
 import { Plan } from "@shared/types";
+import { EventHelper } from "@shared/utils/EventHelper";
+import aiChatMessageCreator from "@server/commands/aiChatMessageCreator";
+import aiChatSessionCreator from "@server/commands/aiChatSessionCreator";
+import { createContext } from "@server/context";
 import type { User } from "@server/models";
 import { Team } from "@server/models";
+import { AIChatMessageRole } from "@server/models/AIChatMessage";
 import {
   buildAdmin,
   buildCollection,
@@ -12,7 +17,8 @@ import {
   buildUserPasskey,
   buildWebhookSubscription,
 } from "@server/test/factories";
-import { getTestServer } from "@server/test/support";
+import { getTestServer, withContext } from "@server/test/support";
+import type { Context } from "@server/types";
 
 const server = getTestServer();
 
@@ -354,6 +360,58 @@ describe("#events.list", () => {
     expect(res.status).toEqual(200);
     expect(body.data.length).toEqual(1);
     expect(body.data[0].id).toEqual(event.id);
+  });
+
+  it("should return ai chat activity events", async () => {
+    const user = await buildUser();
+    const admin = await buildAdmin({ teamId: user.teamId });
+
+    const session = await withContext(user, (ctx) =>
+      aiChatSessionCreator({ user, ctx })
+    );
+    const message = await aiChatMessageCreator({
+      user,
+      sessionId: session.id,
+      role: AIChatMessageRole.User,
+      content: "Hello",
+      ctx: {
+        ...createContext({ user }),
+        request: { ip: "127.0.0.1" },
+      } as Context,
+    });
+
+    const res = await server.post("/api/events.list", admin, {
+      body: {
+        events: ["ai_chat_messages.create"],
+      },
+    });
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0]).toMatchObject({
+      name: "ai_chat_messages.create",
+      modelId: message.id,
+    });
+
+    const auditRes = await server.post("/api/events.list", admin, {
+      body: {
+        auditLog: true,
+        events: ["ai_chat_messages.create"],
+      },
+    });
+    const auditBody = await auditRes.json();
+    expect(auditRes.status).toEqual(200);
+    expect(auditBody.data).toHaveLength(0);
+  });
+
+  it("should include ai chat events in the activity allowlist", () => {
+    expect(EventHelper.ACTIVITY_EVENTS).toEqual(
+      expect.arrayContaining([
+        "ai_chat_messages.create",
+        "ai_chat_sessions.create",
+        "ai_chat_sessions.update",
+      ])
+    );
   });
 
   it("should return events with deleted actors", async () => {

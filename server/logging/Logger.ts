@@ -25,6 +25,7 @@ type LogCategory =
   | "websockets"
   | "database"
   | "utils"
+  | "mcp"
   | "plugins";
 
 // oxlint-disable-next-line @typescript-eslint/no-explicit-any

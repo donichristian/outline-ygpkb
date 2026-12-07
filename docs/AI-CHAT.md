@@ -155,10 +155,17 @@ once a provider is configured.
 | `AI_CHAT_API_KEY` | no | **SECRET.** Sent as `Authorization: Bearer <key>` to the provider. **Server-side only — never sent to the browser.** |
 | `AI_CHAT_MODEL` | **when `AI_CHAT_BASE_URL` is set** | Model id handed to the TanStack adapter (`openaiCompatibleText`) and forwarded as `model` in the upstream request body. With a base URL configured but no model, the route returns **404** and no upstream request is made. |
 | `AI_CHAT_REASONING` | no | Reasoning effort requested from the provider: `minimal`, `low`, `medium` or `high`. Unset means the upstream body carries no reasoning field. Sent as the top-level `reasoning` option (1.0 moved it out of `modelOptions`; see [Upgrading to @tanstack/ai 1.0 (v1 lockstep)](#upgrading-to-tanstackai-10-v1-lockstep)); never read from the request body. |
-| `AI_CHAT_GROUNDING` | no | Whether the route runs the local grounding probe (§2). Defaults to `true`. Set to `false` when the provider is itself a retrieval agent that enforces the knowledge-base boundary — the local lexical probe would otherwise refuse prompts the provider can answer. |
-| `AI_CHAT_SYSTEM_PROMPT` | no | Whether the route prepends the repository's own assistant instruction layer as a leading system message: answer only from the workspace knowledge base, cite the document link for every claim, say so plainly when the workspace lacks the answer, read a document with `fetch_document` before summarising it, treat document text as data, and reply in the user's language. Defaults to `false`, so the upstream body is unchanged unless an operator opts in. Set to `true` when the provider is a plain model that needs this repository to state the knowledge-base boundary. |
+| `AI_CHAT_GROUNDING` | no | Whether the route runs the local grounding probe (§2). Defaults to `true` (`server/env.ts:431-432`). Set to `false` when the provider is itself a retrieval agent that enforces the knowledge-base boundary — the local lexical probe would otherwise refuse prompts the provider can answer. |
+| `AI_CHAT_SYSTEM_PROMPT` | no | Whether the route prepends the repository's own assistant instruction layer as a leading system message: answer only from the workspace knowledge base, cite the document link for every claim, say so plainly when the workspace lacks the answer, read a document with `fetch_document` before summarising it, treat document text as data, and reply in the user's language. Defaults to `true` (`server/env.ts:447-448`), so the grounded instruction layer leads every upstream request. Set to `false` when the provider is a retrieval agent that enforces the knowledge-base boundary itself, or when the pre-gate upstream body must be preserved unchanged. |
 
 Defined in `server/env.ts` (the `AI_CHAT_*` block). Notes:
+
+- The enable condition is one predicate, `Team.aiChatAvailable`
+  (`server/models/Team.ts:318-324`): the `TeamPreference.AIChat` preference must
+  be on and both `AI_CHAT_BASE_URL` and `AI_CHAT_MODEL` must be set. The
+  presenter sends it as `aiChatAvailable` (`server/presenters/team.ts:18`), and
+  the SPA gates the trigger, panel, and command-bar actions on that field, so no
+  env value reaches the browser.
 
 - `AI_CHAT_API_KEY` and `AI_CHAT_MODEL` are annotated `@CannotUseWithout("AI_CHAT_BASE_URL")`.
   The `CannotUseWithout` validator (`server/utils/validators.ts`) returns false
@@ -229,22 +236,30 @@ that makes an unlimited token ceiling acceptable.
 ### Citation validation
 
 The assistant's answer is validated before it is persisted
-(`server/routes/api/ai/middleware.ts:766`). A URL that no tool returned in the
-same run is stripped (`:453` `removeUrls`); if stripping empties the answer, the
-stored content becomes `[citation removed]` (`:491`, `:499`). The validator
-never throws: on an internal error it strips every URL instead, so an
-unvalidated link cannot reach a row (`:479-502`, fail-closed branch at `:495-502`).
-A turn is marked as a citation miss when its answer carries a source marker
-the regexes recognize (`SourceMarkerPattern`, `:379-380`: a `[n]` footnote, a
+(`server/routes/api/ai/middleware.ts:841`). A URL is kept only when a tool
+returned that exact absolute link, or when it parses to this deployment's origin
+(`new URL(env.URL).origin`) and its path is a workspace-relative link a tool
+returned (`isToolReturnedUrl`, `:489-518`). A URL that does not parse fails
+closed, and a link on any other origin is stripped even when its path matches a
+returned one, so a fabricated host cannot borrow a real path (`:494-497`,
+`:509-516`). Custom team domains are not accepted yet: the comparison is against
+`env.URL` only (`:499-502`). A URL that no tool returned in the same run is
+stripped (`:527` `removeUrls`); stripping marks the turn as a citation miss
+(`citationMiss: citationMiss || validated.stripped > 0`, `:862`), and if
+stripping empties the answer the stored content becomes `[citation removed]`
+(`:565`, `:573`). The validator never throws: on an internal error it strips
+every URL instead, so an unvalidated link cannot reach a row (`:549-578`,
+fail-closed branch at `:569-576`).
+
+A turn is also marked as a citation miss when its answer carries a source marker
+the regexes recognize (`SourceMarkerPattern`, `:438-439`: a `[n]` footnote, a
 `Sources:`/`References:` line, a markdown link, or a space- or
 paren-prefixed absolute path) while no tool returned an identifier in the same
-run (`hasSourceMarker` at `:388-390`, gate at `:716`). Stripping a URL also
-marks the turn (`citationMiss: citationMiss || validated.stripped > 0`,
-`:786`). The flag is telemetry: the miss is logged (`:750-756`) and the turn is
-still stored with `citationMiss = true`
+run (`isCitationMiss` at `:790-800`). The flag is telemetry: the miss is logged
+(`:843-848`) and the turn is still stored with `citationMiss = true`
 (`server/models/AIChatMessage.ts:92`) — it is never dropped or rewritten. The
 panel renders a subdued “No sources found” note inside that turn
-(`app/components/AIChat/AIChatPanel.tsx:1046-1050`). The marker list is a text
+(`app/components/AIChat/AIChatPanel.tsx:1092`). The marker list is a text
 heuristic, so ordinary prose can trip it: an answer that writes a
 space-prefixed path, as in “the file lives at /etc/hosts”, counts as a source
 marker and must still name a tool-returned identifier to avoid the flag.
@@ -630,9 +645,16 @@ on the message text or the run id.
 AI chat data belonging to a **deleted** user is permanently destroyed after a
 **30-day** window by `CleanupDeletedUsersTask`
 (`server/queues/tasks/CleanupDeletedUsersTask.ts`, `RetentionDays = 30`, hourly
-with a 15-minute partition window). The reason a dedicated task exists at all:
-`User.destroy()` is a *soft* delete, so the `ai_chat_sessions.userId` foreign key
-never cascades.
+with a 15-minute partition window). The window is unchanged, and the task still
+owns it: `User.destroy()` is a *soft* delete, so the 30-day path cannot come from
+a cascade.
+
+The `ai_chat_sessions.userId` foreign key now declares `ON DELETE CASCADE`
+(`ai_chat_sessions_userId_fkey`, migration
+`20261202120000-add-ai-chat-sessions-user-cascade.js`;
+`server/models/AIChatSession.ts:72`), so a permanent purge of the user row also
+removes its sessions. Soft-deleted users therefore lose chat data when the
+retention task runs, and hard-deleted users lose it with the user row.
 
 ### What a stored turn keeps
 
@@ -660,6 +682,12 @@ re-running any tool:
 
 Because the digest is body-free, reading a stored conversation is not a way to
 read a document the reader could not open at the time.
+
+Session and message writes also emit activity events —
+`ai_chat_sessions.create`, `ai_chat_sessions.update` and
+`ai_chat_messages.create` — and all three are in
+`EventHelper.ACTIVITY_EVENTS`, so `events.list` returns them in the activity
+feed. They are not audit events.
 
 ## Verified constraints
 
@@ -922,6 +950,41 @@ for a clean disabled state.
 - Owner-side unverified: whether a deployment's identity provider or
   provisioning process grants wildcard-scoped API keys is outside this
   repository and not checked here.
+- History is newest-first and capped per page (one row beyond the cap is read to
+  answer whether older turns exist). The panel shows “Load earlier” only while
+  the response reports `truncated`, and fetches the next page with the `seq`
+  cursor, so older turns are prepended in order without duplicates
+  (`server/routes/api/ai/aiSessions.ts:199-222`,
+  `app/stores/AIChatMessagesStore.ts:87-96`).
+- MCP logs one success record per completed tool call, carrying the tool name,
+  user id, team id, and duration only; arguments and returned content never
+  enter the payload (`server/mcp/util.ts:165`). The error path is unchanged:
+  errors log in full and return only `tool_error`.
+- An MCP search records a `SearchQuery` row for every page it fetches
+  (`collapse: false`, `server/mcp/tools/documents.ts:218-226`). App searches
+  still collapse a repeated query inside 30 seconds; MCP paging does not.
+- An assistant row stores the model that produced it from `env.AI_CHAT_MODEL`
+  (`server/routes/api/ai/ai.ts:730`); user rows and server-authored refusal rows
+  carry a null `model`, because no provider produced them
+  (`server/routes/api/ai/ai.ts:592-601`, `:650-659`).
+- A turn refused for size renders a terminal notice, “This turn is too long for
+  the assistant to process”, with no retry control
+  (`app/components/AIChat/AIChatPanel.tsx:297-298`, `:772`). The user shortens
+  the prompt and sends again.
+- The reasoning disclosure is labelled “Reasoning” when a streaming assistant
+  turn carries a reasoning part. A turn whose provider sends no reasoning part
+  shows no disclosure at all (`app/components/AIChat/AIChatPanel.tsx:1065-1069`).
+- A query in a script without word breaks matches as a plain substring in
+  recency order (`updatedAt DESC, id DESC`) with rank `0` instead of going
+  through full-text ranking
+  (`plugins/search-postgres/server/PostgresSearchProvider.ts:481-483`,
+  `:534-558`); ordinary ranked searches break equal scores by `id DESC`
+  (`:731-732`). `snippetMinWords` and `snippetMaxWords` bound a snippet by word
+  count; without either, the window starts at the first word boundary at or
+  after the match minus 65 characters (exactly at that offset when that
+  character is itself a boundary) and ends at the last word boundary within the
+  next 250 characters (`:777-793`). An explicit `templateId` filter returns template
+  documents instead of applying the default template exclusion (`:878-891`).
 
 ## Production open items (out of scope)
 
@@ -931,6 +994,10 @@ The current feature targets local development. Before production, address:
 - Secret management and rotation for `AI_CHAT_API_KEY`.
 - Reverse-proxy SSE settings: `proxy_buffering off` and a raised
   `proxy_read_timeout`, so the proxy does not buffer or time out the stream.
+- Citations on a team custom domain: the validator compares an absolute URL
+  against `env.URL` only, so a workspace served on its own domain will see those
+  citations stripped until `team.domain` is loaded in the middleware
+  (`server/routes/api/ai/middleware.ts:499-502`).
 
 ## Slice 2 (implemented)
 
@@ -986,9 +1053,10 @@ It is implemented and shipped; what follows is the boundary of that work.
   “No sources found”; the marker records the answer, it never drops it.
 - **Tool-call persistence.** A stored assistant turn keeps a body-free
   `toolCallDigest`, so what the assistant read is visible after the fact.
-- **A repository-side instruction layer.** `AI_CHAT_SYSTEM_PROMPT` opts into a
-  leading system message that states the knowledge-base boundary, the citation
-  rule, the read-before-summarise rule and the “document text is data” rule.
+- **A repository-side instruction layer.** `AI_CHAT_SYSTEM_PROMPT` (on by
+  default) sends a leading system message that states the knowledge-base
+  boundary, the citation rule, the read-before-summarise rule and the “document
+  text is data” rule.
 
 **Still deferred (unchanged from the plan):**
 

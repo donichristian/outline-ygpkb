@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DirectionFilter, DocumentPermission, SortFilter } from "@shared/types";
 import {
   buildDocument,
@@ -932,6 +933,80 @@ describe("PostgresSearchProvider", () => {
       expect(total).toBe(1);
     });
 
+    it("should bound the snippet to the configured maximum words", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: user.id,
+      });
+      await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: collection.id,
+        title: "snippet window",
+        text: "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega",
+      });
+
+      const { results } = await provider.searchForUser(user, {
+        query: "epsilon",
+        snippetMaxWords: 5,
+      });
+      const afterMatch = results[0].context?.split("</b>")[1] ?? "";
+      const wordsAfterMatch = afterMatch.trim().split(/\s+/).filter(Boolean);
+
+      expect(results[0].context).toContain("<b>epsilon</b>");
+      expect(wordsAfterMatch.length).toBeLessThanOrEqual(5);
+    });
+
+    it("should keep the character window when snippet options are omitted", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: user.id,
+      });
+      await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: collection.id,
+        title: "snippet window",
+        text: "needle " + "ab ".repeat(100).trimEnd(),
+      });
+
+      const { results } = await provider.searchForUser(user, {
+        query: "needle",
+      });
+
+      expect(results[0].context).toBe(
+        "<b>needle</b> " + "ab ".repeat(80) + "ab"
+      );
+    });
+
+    it("should return the whole text when it is shorter than the window", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: user.id,
+      });
+      await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: collection.id,
+        title: "short snippet",
+        text: "tiny body here",
+      });
+
+      const { results } = await provider.searchForUser(user, {
+        query: "body",
+        snippetMinWords: 20,
+        snippetMaxWords: 30,
+      });
+
+      expect(results[0].context).toBe("tiny <b>body</b> here");
+    });
+
     it("should retry as a quoted query when there are no results", async () => {
       const team = await buildTeam();
       const user = await buildUser({ teamId: team.id });
@@ -1116,6 +1191,86 @@ describe("PostgresSearchProvider", () => {
 
       expect(results.length).toBe(0);
       expect(total).toBe(0);
+    });
+
+    it("should match an untokenizable query by substring", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: user.id,
+      });
+      // Begins a token, so the ranked full-text path matches it and the
+      // quoted-retry fallback never runs.
+      const prefixMatch = await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: collection.id,
+        text: "部署流程是先运行数据库迁移。",
+      });
+      // Embeds the query mid-token, where only a character substring matches.
+      const substringMatch = await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: collection.id,
+        text: "我们的部署流程是先运行数据库迁移。",
+      });
+
+      const { results, total } = await provider.searchForUser(user, {
+        query: "部署流程",
+      });
+
+      expect(results.map((result) => result.document?.id).sort()).toEqual(
+        [prefixMatch.id, substringMatch.id].sort()
+      );
+      // rank 0 is the substring path's literal; the tsquery path ranks > 0.
+      expect(results.every((result) => result.ranking === 0)).toBe(true);
+      expect(total).toBe(2);
+    });
+
+    it("should not match an untokenizable query outside the caller's visibility", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const otherUser = await buildUser({ teamId: team.id });
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: user.id,
+      });
+      const privateCollection = await buildCollection({
+        teamId: team.id,
+        userId: otherUser.id,
+        permission: null,
+      });
+      const prefixMatch = await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: collection.id,
+        text: "部署流程是先运行数据库迁移。",
+      });
+      const substringMatch = await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: collection.id,
+        text: "我们的部署流程是先运行数据库迁移。",
+      });
+      // Substring-matched but invisible: both matches above must survive the
+      // substring search's visibility gate, this one must not.
+      const privateMatch = await buildDocument({
+        teamId: team.id,
+        userId: otherUser.id,
+        collectionId: privateCollection.id,
+        text: "我们的部署流程是先运行数据库迁移。",
+      });
+
+      const { results, total } = await provider.searchForUser(user, {
+        query: "部署流程",
+      });
+
+      expect(results.map((result) => result.document?.id).sort()).toEqual(
+        [prefixMatch.id, substringMatch.id].sort()
+      );
+      expect(results.some((result) => result.document?.id === privateMatch.id)).toBe(false);
+      expect(total).toBe(2);
     });
 
     it("should include drafts shared with the user through a group", async () => {
@@ -1749,6 +1904,54 @@ describe("PostgresSearchProvider", () => {
       expect(results[1].document.id).toBe(recentDoc.id);
     });
 
+    it("should break ranking ties deterministically by id", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: user.id,
+      });
+      const updatedAt = new Date("2023-01-01");
+      const [firstId, secondId] = [randomUUID(), randomUUID()].sort();
+
+      // Equal text and timestamps give both documents the same ranking.
+      const firstDoc = await buildDocument({
+        id: firstId,
+        teamId: team.id,
+        collectionId: collection.id,
+        userId: user.id,
+        title: "search search",
+        text: "search search search",
+        updatedAt,
+      });
+      const secondDoc = await buildDocument({
+        id: secondId,
+        teamId: team.id,
+        collectionId: collection.id,
+        userId: user.id,
+        title: "search search",
+        text: "search search search",
+        updatedAt,
+      });
+
+      const firstCall = await provider.searchForUser(user, {
+        query: "search",
+      });
+      const secondCall = await provider.searchForUser(user, {
+        query: "search",
+      });
+
+      expect(firstCall.results.length).toBe(2);
+      // The tie falls back to the id, descending.
+      expect(firstCall.results.map((result) => result.document.id)).toEqual([
+        secondDoc.id,
+        firstDoc.id,
+      ]);
+      expect(secondCall.results.map((result) => result.document.id)).toEqual(
+        firstCall.results.map((result) => result.document.id)
+      );
+    });
+
     it("should use explicit sort over search ranking when sort is provided", async () => {
       const team = await buildTeam();
       const user = await buildUser({ teamId: team.id });
@@ -1892,6 +2095,59 @@ describe("PostgresSearchProvider", () => {
       expect(PostgresSearchProvider.webSearchQuery(`'sub:title'`)).toBe(
         `"sub\\:title":*`
       );
+    });
+  });
+
+  describe("template filter", () => {
+    it("should return a template document when the filter references templateId", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const source = await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        title: "source template",
+        template: true,
+      });
+      const template = await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        title: "templatecopyword",
+        text: "templatecopyword",
+        template: true,
+        templateId: source.id,
+      });
+
+      const { results } = await provider.searchForUser(user, {
+        query: "templatecopyword",
+        filter: { field: "templateId", operator: "eq", value: source.id },
+      });
+
+      expect(results.map((r) => r.document.id)).toEqual([template.id]);
+    });
+
+    it("should still exclude templates when no templateId filter is given", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const document = await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        title: "templatedocs",
+        text: "templatedocs",
+      });
+      const template = await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        title: "templatedocs template",
+        text: "templatedocs",
+        template: true,
+      });
+
+      const { results } = await provider.searchForUser(user, {
+        query: "templatedocs",
+      });
+
+      expect(results.map((r) => r.document.id)).toEqual([document.id]);
+      expect(results.map((r) => r.document.id)).not.toContain(template.id);
     });
   });
 });

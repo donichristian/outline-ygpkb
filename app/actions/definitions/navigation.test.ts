@@ -1,21 +1,17 @@
-import { TeamPreference } from "@shared/types";
 import { resolve } from "~/actions";
 import type { ActionContext } from "~/types";
 import { openAIChat, rootNavigationActions } from "./navigation";
 
 /**
  * Builds the smallest `ActionContext` the `openAIChat` action reads from –
- * only `stores.auth.team.getPreference` is exercised by its `visible`
+ * only `stores.auth.team.aiChatAvailable` is exercised by its `visible`
  * predicate, so the remainder of the context is stubbed.
  *
- * @param aiChatEnabled whether the workspace AI chat preference is on.
+ * @param aiChatAvailable whether the workspace reports AI chat as available.
  * @returns a context shaped like the one the command bar supplies.
  */
-function fakeContext(aiChatEnabled: boolean): ActionContext {
-  const team = {
-    getPreference: (key: TeamPreference) =>
-      key === TeamPreference.AIChat ? aiChatEnabled : false,
-  };
+function fakeContext(aiChatAvailable: boolean): ActionContext {
+  const team = { aiChatAvailable };
 
   return {
     stores: { auth: { team } },
@@ -31,11 +27,11 @@ describe("openAIChat action", () => {
     expect(rootNavigationActions).toContain(openAIChat);
   });
 
-  it("is hidden when the workspace AI chat preference is off", () => {
+  it("is hidden when AI chat is unavailable", () => {
     expect(isVisible(fakeContext(false))).toBe(false);
   });
 
-  it("is visible when the workspace AI chat preference is on", () => {
+  it("is visible when AI chat is available", () => {
     expect(isVisible(fakeContext(true))).toBe(true);
   });
 

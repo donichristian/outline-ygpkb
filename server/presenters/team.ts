@@ -15,6 +15,7 @@ export default function presentTeam(team: Team) {
     documentEmbeds: team.documentEmbeds,
     guestSignin: team.emailSigninEnabled,
     passkeysEnabled: team.passkeysEnabled,
+    aiChatAvailable: team.aiChatAvailable,
     subdomain: team.subdomain,
     domain: team.domain,
     url: team.url,

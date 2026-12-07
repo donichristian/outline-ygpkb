@@ -105,6 +105,13 @@ class AIChatMessage extends IdModel<
   @Column({ type: DataType.INTEGER, field: "completion_tokens" })
   completionTokens: number | null;
 
+  /**
+   * The model identifier that produced this turn, when known. User turns and
+   * rows written before the column existed are null.
+   */
+  @Column(DataType.STRING)
+  model: string | null;
+
   // associations
 
   @BelongsTo(() => AIChatSession, "sessionId")
