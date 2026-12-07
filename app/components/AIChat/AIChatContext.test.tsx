@@ -21,10 +21,9 @@ vi.mock("./AIChatPanel", () => ({
   default: () => <div data-testid="ai-chat-panel" />,
 }));
 
-// The provider only reads the workspace preference off the team.
-vi.mock("~/hooks/useCurrentTeam", () => ({
-  default: () => ({ getPreference: () => true }),
-}));
+// The provider only reads the availability flag the team presenter supplies.
+const teamState = vi.hoisted(() => ({ aiChatAvailable: true }));
+vi.mock("~/hooks/useCurrentTeam", () => ({ default: () => teamState }));
 
 // `setSidebar` is spied rather than driven through a real RightSidebarProvider:
 // a context consumer only re-renders when the value changes, so it cannot
@@ -91,6 +90,7 @@ function renderProvider() {
 describe("AIChatProvider", () => {
   afterEach(() => {
     setSidebar.mockReset();
+    teamState.aiChatAvailable = true;
     document.body.innerHTML = "";
   });
 
@@ -222,6 +222,17 @@ describe("AIChatProvider", () => {
       prompt: "about this",
       documentId,
     });
+    cleanup();
+  });
+
+  it("publishes no controls and mounts no panel when AI chat is unavailable", () => {
+    teamState.aiChatAvailable = false;
+    const { cleanup, controlsSeen, sidebarElements } = renderProvider();
+
+    act(() => openAIChatPanel());
+
+    expect(controlsSeen.at(-1)).toBeNull();
+    expect(sidebarElements()).toHaveLength(0);
     cleanup();
   });
 });

@@ -1,6 +1,5 @@
 import { observer } from "mobx-react";
 import * as React from "react";
-import { TeamPreference } from "@shared/types";
 import { useSetRightSidebarOverride } from "~/components/RightSidebarContext";
 import useCurrentTeam from "~/hooks/useCurrentTeam";
 import AIChatPanel from "./AIChatPanel";
@@ -115,7 +114,7 @@ export function restorePendingPrompt(prompt: AiChatPrefill): void {
 /**
  * Opens the AI chat panel via the currently registered provider, if any. Safe
  * to call when AI chat is disabled for the workspace – the provider does not
- * register a handler while the {@link TeamPreference.AIChat} gate is off, so
+ * register a handler while the workspace AI chat gate is off, so
  * the call is a no-op. The action additionally hides itself via its `visible`
  * predicate, so this is defence in depth.
  *
@@ -178,8 +177,8 @@ const AIChatContent = observer(function AIChatContent({
 
 /**
  * Provider that owns the AI chat panel open/close state and renders the panel
- * into the right sidebar when open. The panel is gated on the workspace
- * {@link TeamPreference.AIChat} preference: when the preference is off nothing
+ * into the right sidebar when open. The panel is gated on the workspace AI
+ * chat availability reported by the team presenter: when it is false nothing
  * is exposed through the context and no panel is mounted.
  *
  * The open state is intentionally local React state rather than a field on
@@ -188,7 +187,7 @@ const AIChatContent = observer(function AIChatContent({
  */
 export function AIChatProvider({ children }: { children: React.ReactNode }) {
   const team = useCurrentTeam({ rejectOnEmpty: false });
-  const enabled = !!team?.getPreference(TeamPreference.AIChat);
+  const enabled = !!team?.aiChatAvailable;
   const [requested, setRequested] = React.useState(false);
   const pendingPrompt = React.useSyncExternalStore(
     subscribePendingPrompt,
@@ -196,8 +195,8 @@ export function AIChatProvider({ children }: { children: React.ReactNode }) {
     () => null
   );
 
-  // Derive the open state during render so that disabling the workspace
-  // preference collapses an already-open panel without an effect.
+  // Derive the open state during render so that disabling AI chat collapses an
+  // already-open panel without an effect.
   const isOpen = enabled && requested;
 
   const handleOpen = React.useCallback(() => setRequested(true), []);

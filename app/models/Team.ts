@@ -99,6 +99,9 @@ class Team extends Model {
   @observable
   entitlements: PlanFeature[];
 
+  @observable
+  aiChatAvailable = false;
+
   @computed
   get signinMethods(): string {
     return "SSO";
