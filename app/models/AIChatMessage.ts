@@ -54,6 +54,11 @@ class AIChatMessage extends Model {
   @observable
   runId?: string;
 
+  /** The model identifier that produced this message, when known. */
+  @Field
+  @observable
+  model?: string;
+
   /**
    * Body-free digest of the tool calls made while generating this message, so
    * a reloaded conversation can redraw them. Absent means no tool was called.

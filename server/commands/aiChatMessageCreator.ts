@@ -29,6 +29,8 @@ type Props = {
   status?: AIChatMessageStatus;
   /** The generation run that produced the message, when known. */
   runId?: string | null;
+  /** The model identifier that produced the message, when known. */
+  model?: string | null;
   /**
    * True when the stored answer carries no document link or identifier that a
    * tool returned in the same run.
@@ -79,6 +81,7 @@ export default async function aiChatMessageCreator({
   content,
   status = AIChatMessageStatus.Completed,
   runId,
+  model,
   ctx,
   citationMiss,
   toolCallDigest,
@@ -126,6 +129,7 @@ export default async function aiChatMessageCreator({
          content,
          status,
          runId: runId ?? null,
+         model: model ?? null,
          toolCallDigest: toolCallDigest ?? null,
          citationMiss: citationMiss ?? false,
          promptTokens: promptTokens ?? null,

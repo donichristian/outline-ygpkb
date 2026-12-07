@@ -61,6 +61,7 @@ describe("presentAIChatMessage", () => {
       content: "Here is the summary.",
       status: AIChatMessageStatus.Completed,
       runId: "run-1",
+      model: "gpt-4o-mini",
       sessionId: "session-1",
       createdAt: now,
     });
@@ -72,6 +73,7 @@ describe("presentAIChatMessage", () => {
       content: "Here is the summary.",
       status: "completed",
       runId: "run-1",
+      model: "gpt-4o-mini",
       toolCallDigest: undefined,
       citationMiss: false,
       createdAt: now,
@@ -111,6 +113,12 @@ describe("presentAIChatMessage", () => {
     expect(presentAIChatMessage(message).runId).toBeNull();
   });
 
+  it("keeps a null model rather than coercing it", () => {
+    const message = AIChatMessage.build({ model: null });
+
+    expect(presentAIChatMessage(message).model).toBeNull();
+  });
+
   it("does not leak ownership internals", () => {
     const message = AIChatMessage.build({
       id: "message-1",
@@ -126,6 +134,7 @@ describe("presentAIChatMessage", () => {
       "content",
       "createdAt",
       "id",
+      "model",
       "role",
       "runId",
       "seq",

@@ -240,6 +240,23 @@ describe("aiChatMessageCreator", () => {
     });
   });
 
+  it("records the model that produced the message", async () => {
+    const user = await buildUser();
+    const session = await buildSession(user);
+
+    await aiChatMessageCreator({
+      user,
+      sessionId: session.id,
+      role: AIChatMessageRole.Assistant,
+      content: "Hello",
+      model: "gpt-4o-mini",
+      ctx: buildStreamingCtx(user),
+    });
+
+    const [stored] = await messagesIn(session.id);
+    expect(stored.model).toEqual("gpt-4o-mini");
+  });
+
   it("defaults the status to completed and the run to none", async () => {
     const user = await buildUser();
     const session = await buildSession(user);
@@ -248,6 +265,7 @@ describe("aiChatMessageCreator", () => {
 
     expect(message.status).toEqual(AIChatMessageStatus.Completed);
     expect(message.runId).toBeNull();
+    expect(message.model).toBeNull();
   });
 });
 
