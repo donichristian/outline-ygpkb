@@ -71,6 +71,8 @@ export type AiChatErrorKind =
   | "refusal"
   /** Another turn for this session is still streaming; asking again may succeed. */
   | "busy"
+  /** The turn exceeded the per-turn token ceiling before the provider was contacted. */
+  | "over_ceiling"
   /** The stream ended without the server confirming a finished answer. */
   | "truncated"
   /** The caller aborted the request – a deliberate Stop, not a failure. */
@@ -191,16 +193,22 @@ export function toAiChatError(
       return error;
     }
 
-    // Refusal and busy are learned only from the response header: both arrive
-    // as ordinary, completed runs, so no frame or thrown error distinguishes
-    // them from a real answer.
-    if (context.kind === "refusal" || context.kind === "busy") {
-      return new AiChatError(
+    // Refusal, busy, and the token ceiling are learned only from the response
+    // header: each arrives as an ordinary, completed run, so no frame or
+    // thrown error distinguishes it from a real answer.
+    if (
+      context.kind === "refusal" ||
+      context.kind === "busy" ||
+      context.kind === "over_ceiling"
+    ) {
+      const message =
         context.kind === "refusal"
           ? "The AI chat request was declined"
-          : "Another AI chat response is still in progress",
-        context.kind
-      );
+          : context.kind === "busy"
+            ? "Another AI chat response is still in progress"
+            : "This turn is too long for the assistant to process";
+
+      return new AiChatError(message, context.kind);
     }
 
     if (context.kind === "upstream_unavailable") {
