@@ -1,6 +1,7 @@
 import type { ChatMiddleware, StreamChunk, ToolChoice } from "@tanstack/ai";
 import { toError } from "@shared/utils/error";
 import aiChatMessageCreator from "@server/commands/aiChatMessageCreator";
+import env from "@server/env";
 import Logger from "@server/logging/Logger";
 import type { User } from "@server/models";
 import {
@@ -77,6 +78,8 @@ export type AppendTurnProps = {
   status: AIChatMessageStatus;
   /** The server-minted generation run shared by both rows of the turn. */
   runId: string;
+  /** The model identifier that produced this turn, when known. */
+  model?: string | null;
   /** The request context, supplying the authenticated type and client address. */
   ctx: Context;
   /** The request id used to correlate a failed write with the request. */
@@ -117,6 +120,8 @@ export type PersistenceMiddlewareProps = {
   sessionId?: string;
   /** The server-minted generation run shared by both rows of the turn. */
   runId: string;
+  /** The model identifier that produced the assistant turn, when known. */
+  model?: string | null;
   /** The request context the write is attributed to. */
   ctx: Context;
   /** The request id used to correlate a failed write with the request. */
@@ -251,6 +256,7 @@ export async function appendTurn({
   content,
   status,
   runId,
+  model,
   ctx,
   requestId,
   citationMiss,
@@ -278,6 +284,7 @@ export async function appendTurn({
       content,
       status,
       runId,
+      model,
       ctx,
       citationMiss,
       toolCallDigest,
@@ -471,7 +478,9 @@ function toolReturnedLinks(toolCalls: ToolCallDigestEntry[]): Set<string> {
 
 /**
  * Whether an absolute URL in the answer maps to a link a tool returned. Tools
- * commonly return a workspace-relative link, so the path is compared as well.
+ * commonly return a workspace-relative link, so the path is compared as well,
+ * but only when the URL sits on this deployment's origin: any other origin can
+ * reuse the path to dress a fabricated link as a sourced citation.
  *
  * @param url the absolute URL the answer cites.
  * @param links the links the turn's tools returned.
@@ -481,14 +490,27 @@ function isToolReturnedUrl(url: string, links: Set<string>): boolean {
   if (links.has(url)) {
     return true;
   }
-  let path: string;
+  let parsed: URL;
   try {
-    path = new URL(url).pathname;
+    parsed = new URL(url);
   } catch {
     return false;
   }
+  // ponytail: this checks the deployment origin, not the team's custom domain,
+  // because the middleware has no team in scope. Citations on a custom domain
+  // are stripped until `team.domain` is loaded here and its origin is accepted
+  // alongside `env.URL`'s.
+  let workspaceOrigin: string | undefined;
+  try {
+    workspaceOrigin = new URL(env.URL).origin;
+  } catch {
+    workspaceOrigin = undefined;
+  }
+  if (parsed.origin !== workspaceOrigin) {
+    return false;
+  }
   for (const link of links) {
-    if (link.startsWith("/") && link === path) {
+    if (link.startsWith("/") && link === parsed.pathname) {
       return true;
     }
   }
@@ -588,6 +610,7 @@ export function createPersistenceMiddleware({
   user,
   sessionId,
   runId,
+  model,
   ctx,
   requestId,
   releaseInFlightLock,
@@ -833,6 +856,7 @@ export function createPersistenceMiddleware({
         content: validated.content,
         status,
         runId,
+        model,
         ctx,
         requestId,
         citationMiss: citationMiss || validated.stripped > 0,

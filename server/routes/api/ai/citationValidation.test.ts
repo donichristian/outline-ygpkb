@@ -1,5 +1,6 @@
 // @vitest-isolate true
 import type { ChatMiddleware } from "@tanstack/ai";
+import env from "@server/env";
 import { AIChatMessageRole, AIChatMessageStatus } from "@server/models/AIChatMessage";
 
 describe("POST /api/ai.chat citation validation", () => {
@@ -129,6 +130,72 @@ describe("POST /api/ai.chat citation validation", () => {
       citationMiss?: boolean;
     };
     expect(written.content).toContain("https://kb.example.com/runbook");
+    expect(written.citationMiss).toBe(false);
+  });
+
+  it("strips a fabricated origin carrying a tool-returned path", async () => {
+    writeSpy.mockClear();
+
+    const middleware = await driveMiddleware({
+      runId: "run-fabricated-origin",
+      requestId: "req-fabricated-origin",
+      toolResults: [
+        {
+          documentId: "doc-g7h8",
+          title: "Runbook",
+          url: "/doc/runbook-abc123",
+          context: "payments",
+        },
+      ],
+      answer: "See https://evil.example.com/doc/runbook-abc123 for details.",
+    });
+
+    await middleware.onFinish?.({} as never, {
+      finishReason: "stop",
+      duration: 1,
+      content: "See https://evil.example.com/doc/runbook-abc123 for details.",
+    });
+
+    const written = writeSpy.mock.calls.at(0)?.[0] as {
+      content: string;
+      citationMiss?: boolean;
+    };
+    expect(written.content).not.toContain(
+      "https://evil.example.com/doc/runbook-abc123"
+    );
+    expect(written.content).toContain("See");
+    expect(written.citationMiss).toBe(true);
+  });
+
+  it("preserves a workspace-origin URL matching a tool-returned path", async () => {
+    writeSpy.mockClear();
+
+    const corpusUrl = `${new URL(env.URL).origin}/doc/runbook-abc123`;
+    const middleware = await driveMiddleware({
+      runId: "run-workspace-origin",
+      requestId: "req-workspace-origin",
+      toolResults: [
+        {
+          documentId: "doc-g7h8",
+          title: "Runbook",
+          url: "/doc/runbook-abc123",
+          context: "payments",
+        },
+      ],
+      answer: `See ${corpusUrl} for the steps.`,
+    });
+
+    await middleware.onFinish?.({} as never, {
+      finishReason: "stop",
+      duration: 1,
+      content: `See ${corpusUrl} for the steps.`,
+    });
+
+    const written = writeSpy.mock.calls.at(0)?.[0] as {
+      content: string;
+      citationMiss?: boolean;
+    };
+    expect(written.content).toContain(corpusUrl);
     expect(written.citationMiss).toBe(false);
   });
 
