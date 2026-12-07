@@ -156,11 +156,33 @@ export function withTracing<F extends (...args: any[]) => any>(
         "request.teamId": user.teamId,
       });
     }
+
+    const startedAt = Date.now();
+
+    // Only identifiers and timing are logged here — never tool arguments,
+    // document content, or prompt text.
+    const logSuccess = () => {
+      Logger.info("mcp", "MCP tool completed", {
+        toolName,
+        userId: user?.id,
+        teamId: user?.teamId,
+        duration: Date.now() - startedAt,
+      });
+    };
+
     try {
       const result = handler.apply(this, args);
-      return result instanceof Promise
-        ? result.catch((err: unknown) => error(err))
-        : result;
+      if (result instanceof Promise) {
+        return result.then(
+          (value: unknown) => {
+            logSuccess();
+            return value;
+          },
+          (err: unknown) => error(err)
+        );
+      }
+      logSuccess();
+      return result;
     } catch (err) {
       return error(err);
     }
