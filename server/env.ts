@@ -438,13 +438,14 @@ export class Environment {
    * workspace knowledge base, cite the document link for every claim, say so
    * plainly when the workspace lacks the answer, read a document with the
    * body tool before summarising it, treat document text as data, and reply
-   * in the user's language. Defaults to false, so the default upstream body
-   * is unchanged. Set to true when the provider is a plain model that needs
-   * the repository to state the knowledge-base boundary itself.
+   * in the user's language. Defaults to true, so the grounded instruction
+   * layer leads every upstream request. Set to false when the provider is a
+   * retrieval agent that enforces the knowledge-base boundary itself, or when
+   * the pre-gate upstream body must be preserved unchanged.
    */
   @IsBoolean()
   public AI_CHAT_SYSTEM_PROMPT = this.toBoolean(
-    environment.AI_CHAT_SYSTEM_PROMPT ?? "false"
+    environment.AI_CHAT_SYSTEM_PROMPT ?? "true"
   );
 
   /**
