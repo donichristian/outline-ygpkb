@@ -154,6 +154,12 @@ const AIChatHistory = observer(function AIChatHistory({
                   ? session.title
                   : t("Untitled chat");
                 const isActive = session.id === activeSessionId;
+                // A record restored from an older cache carries no timestamp,
+                // so the row renders without a relative time rather than
+                // handing `undefined` to `Date.parse` and throwing.
+                const updatedAt = session.updatedAt
+                  ? Date.parse(session.updatedAt)
+                  : Number.NaN;
                 const isConfirming = session.id === confirmingId;
                 const isDeleting = session.id === deletingId;
 
@@ -168,10 +174,12 @@ const AIChatHistory = observer(function AIChatHistory({
                     >
                       <RowTitle $active={isActive}>{title}</RowTitle>
                       <RowSubtitle type="secondary" size="xsmall">
-                        {dateToRelative(Date.parse(session.updatedAt), {
-                          addSuffix: true,
-                          locale,
-                        })}
+                        {Number.isNaN(updatedAt)
+                          ? null
+                          : dateToRelative(updatedAt, {
+                              addSuffix: true,
+                              locale,
+                            })}
                       </RowSubtitle>
                     </RowButton>
 
