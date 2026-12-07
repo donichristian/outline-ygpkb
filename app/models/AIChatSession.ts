@@ -24,6 +24,21 @@ class AIChatSession extends Model {
   @observable
   title: string;
 
+  /**
+   * The timestamps the server returns with a session. They are fields so they
+   * round-trip through the persisted cache; the history list renders the
+   * relative time from `updatedAt`, which is otherwise lost on reload.
+   *
+   * A record persisted by an older build carries no timestamps, so both are
+   * explicitly absent until a fresh row arrives; the history list omits the
+   * relative time rather than handing `undefined` to `Date.parse`.
+   */
+  @Field
+  createdAt: string;
+
+  @Field
+  updatedAt: string;
+
   store: AIChatSessionsStore;
 }
 

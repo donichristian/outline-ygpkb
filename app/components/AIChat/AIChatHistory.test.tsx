@@ -7,6 +7,7 @@ import { MobXProviderContext } from "mobx-react";
 import { ThemeProvider } from "styled-components";
 import { buildLightTheme } from "@shared/styles/theme";
 import RootStore from "~/stores/RootStore";
+import AIChatSession from "~/models/AIChatSession";
 import { flushDrafts, writeDraft } from "~/utils/aiChat";
 import AIChatPanel from "./AIChatPanel";
 import type * as AiChatModule from "~/utils/aiChat";
@@ -92,11 +93,11 @@ type SessionSeed = {
  * envelope for anything else, so unrelated store traffic (auth, policies) does
  * not fail on the wrong response shape.
  */
-async function mockEndpoints(sessions: SessionSeed[]) {
+async function mockEndpoints(sessions: SessionSeed[], hasNextPage = false) {
   const { client } = await import("~/utils/ApiClient");
   vi.mocked(client.post).mockImplementation((async (path: string) => {
     if (path === "/ai.sessions.list") {
-      return { data: { sessions } };
+      return { data: { sessions, hasNextPage } };
     }
     if (path === "/ai.sessions.delete") {
       return { data: {} };
@@ -627,6 +628,51 @@ describe("AIChatPanel — history, status markers, disclosure", () => {
     expect(row).not.toBeNull();
     // An empty row is not a sensible rendering: a title must be present.
     expect(row?.textContent?.trim()).not.toBe("");
+
+    panel.cleanup();
+  });
+
+  it("persists the timestamps sent by the server so a reload shows the real time", () => {
+    const rootStore = new RootStore();
+    rootStore.aiChatSessions.add({
+      id: "session-a",
+      title: "Alpha conversation",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z",
+    } as never);
+
+    expect(rootStore.aiChatSessions.get("session-a")?.toPersisted()).toEqual({
+      id: "session-a",
+      title: "Alpha conversation",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-02T00:00:00.000Z",
+    });
+  });
+
+  it("renders a session cached without timestamps without crashing the list", async () => {
+    await mockEndpoints([alphaSeed], true);
+    const rootStore = new RootStore();
+    rootStore.aiChatSessions.add(
+      AIChatSession.fromPersisted<AIChatSession>({
+        id: "session-old",
+        title: "Older conversation",
+      })
+    );
+
+    // A reload paints the persisted cache before the first page resolves, so
+    // reconciliation has not run yet when the list renders.
+    rootStore.aiChatSessions.list = () =>
+      new Promise<AIChatSession[]>(() => undefined);
+
+    const panel = renderPanel(rootStore);
+    await panel.click(panel.query("ai-chat-history-trigger"));
+
+    const row = panel.query("ai-chat-session-session-old");
+    expect(row?.textContent).toContain("Older conversation");
+    // A legacy row still has a usable position in the recency order.
+    expect(
+      rootStore.aiChatSessions.sessionsByRecency.map((session) => session.id)
+    ).toContain("session-old");
 
     panel.cleanup();
   });
