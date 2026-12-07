@@ -126,6 +126,62 @@ describe("AIChatMessagesStore", () => {
     });
   });
 
+  describe("paging", () => {
+    it("keeps the last page's truncation flag and cursor per session", async () => {
+      post.mockResolvedValueOnce({
+        data: {
+          messages: [message("m4", 4), message("m3", 3)],
+          truncated: true,
+          cursor: 3,
+        },
+      } as never);
+
+      await store.list({ sessionId: "s1" });
+
+      expect(store.isTruncated("s1")).toBe(true);
+      expect(store.cursorFor("s1")).toBe(3);
+      expect(store.isTruncated("s2")).toBe(false);
+      expect(store.cursorFor("s2")).toBeUndefined();
+    });
+
+    it("prepends a cursor page without duplicating any seq", async () => {
+      post.mockResolvedValueOnce({
+        data: {
+          messages: [message("m4", 4), message("m3", 3)],
+          truncated: true,
+          cursor: 3,
+        },
+      } as never);
+      post.mockResolvedValueOnce({
+        data: {
+          messages: [message("m2", 2), message("m1", 1)],
+          truncated: false,
+        },
+      } as never);
+
+      await store.list({ sessionId: "s1" });
+      await store.loadOlder("s1");
+
+      expect(post).toHaveBeenLastCalledWith("/ai.messages.list", {
+        sessionId: "s1",
+        beforeSeq: 3,
+      });
+
+      const seqs = Array.from(store.data.values())
+        .filter((item) => item.sessionId === "s1")
+        .map((item) => item.seq)
+        .sort((a, b) => a - b);
+
+      expect(seqs).toEqual([1, 2, 3, 4]);
+      expect(new Set(seqs).size).toBe(seqs.length);
+      expect(store.isTruncated("s1")).toBe(false);
+
+      // The second page reported no cursor, so a further click is a no-op.
+      expect(await store.loadOlder("s1")).toBeUndefined();
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe("store resolution", () => {
     it("resolves by model name to the aiChatMessages registration", () => {
       expect(rootStore.getStoreForModelName("AIChatMessage")).toBe(
