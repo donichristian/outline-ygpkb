@@ -106,8 +106,9 @@ class AIChatMessage extends IdModel<
   completionTokens: number | null;
 
   /**
-   * The model identifier that produced this turn, when known. User turns and
-   * rows written before the column existed are null.
+   * The model identifier that produced this turn, when known. User turns,
+   * server-side refusals that never reached a model, and rows written before
+   * the column existed are null.
    */
   @Column(DataType.STRING)
   model: string | null;
