@@ -1318,13 +1318,15 @@ const ExternalLink = styled.a`
 `;
 
 /**
- * A single link token – an absolute http(s) URL (up to the first whitespace)
- * or an in-app document path (only the characters that can appear in a
- * document route, so trailing punctuation or a following word is not
- * swallowed). The capture group keeps the match in the output of
+ * A single link token – an absolute http(s) URL (up to whitespace or a CJK
+ * character, which CJK prose places directly after a citation) or an in-app
+ * document path with its optional edit or history suffix (only the characters
+ * that can appear in a document route, so trailing punctuation or a following
+ * word is not swallowed). The capture group keeps the match in the output of
  * `String.prototype.split`, which otherwise drops it.
  */
-const UrlPattern = /(https?:\/\/\S+|\/doc\/[\w-]+)/;
+const UrlPattern =
+  /(https?:\/\/[^\s\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]+|\/doc\/[\w~-]+(?:\/(?:edit|history(?:\/[\w~-]+)?))?)/;
 
 /** Markdown emphasis and code markers, dropped from rendered output. */
 const MarkdownMarkers = /\*\*|__|`{1,3}|~~/g;

@@ -790,6 +790,81 @@ describe("AIChatPanel", () => {
     cleanup();
   });
 
+  it("keeps a tilde in a document slug and ends at the trailing punctuation", async () => {
+    fakeConnection({
+      deltas: ["See /doc/pos~2024-Olc4Zkpd4D."],
+      question: "hi",
+    });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+
+    const link = query("message-assistant")?.querySelector("a");
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toBe("/doc/pos~2024-Olc4Zkpd4D");
+    expect(link?.textContent).toBe("/doc/pos~2024-Olc4Zkpd4D");
+    expect(query("message-assistant")?.textContent).toContain(
+      "/doc/pos~2024-Olc4Zkpd4D."
+    );
+    cleanup();
+  });
+
+  it("links a document edit suffix as part of the same citation", async () => {
+    fakeConnection({
+      deltas: ["Edit at /doc/pos-akademik-01-Olc4Zkpd4D/edit"],
+      question: "hi",
+    });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+
+    const link = query("message-assistant")?.querySelector("a");
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toBe(
+      "/doc/pos-akademik-01-Olc4Zkpd4D/edit"
+    );
+    cleanup();
+  });
+
+  it("links a document history suffix with its revision id", async () => {
+    fakeConnection({
+      deltas: ["History at /doc/pos-akademik-01-Olc4Zkpd4D/history/rev-abc123"],
+      question: "hi",
+    });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+
+    const link = query("message-assistant")?.querySelector("a");
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toBe(
+      "/doc/pos-akademik-01-Olc4Zkpd4D/history/rev-abc123"
+    );
+    cleanup();
+  });
+
+  it("ends an absolute URL before CJK text that follows with no whitespace", async () => {
+    fakeConnection({
+      deltas: ["Read https://example.com/source。另见"],
+      question: "hi",
+    });
+
+    const { query, typeMessage, submit, cleanup } = renderPanel(rootStore);
+    typeMessage("hi");
+    await submit();
+
+    const bubble = query("message-assistant");
+    const link = bubble?.querySelector("a");
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toBe("https://example.com/source");
+    expect(link?.textContent).toBe("https://example.com/source");
+    expect(bubble?.textContent).toContain("。另见");
+    cleanup();
+  });
+
   it("leaves a non-document internal path as plain text", async () => {
     fakeConnection({
       deltas: ["Open /settings/profile to change it"],
@@ -841,7 +916,12 @@ describe("AIChatPanel", () => {
     expect(rootStore.aiChatMessages.orderedData).toHaveLength(0);
 
     release();
-    await flush();
+    await flushUntil(
+      () =>
+        (answerSpan() ?? "").includes("The answer") &&
+        query("ai-chat-reasoning") === null &&
+        rootStore.aiChatMessages.orderedData.length > 0
+    );
 
     expect(answerSpan()).toContain("The answer");
     // The disclosure is live-only: it is gone once the turn completes.

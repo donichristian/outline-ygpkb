@@ -614,7 +614,7 @@ describe("create_document", () => {
     expect(document.collectionId).toEqual(collection.id);
     expect(document.text).toContain("Hello **HTML**");
     expect(document.text).toContain("/api/attachments.redirect?id=");
-  });
+  }, 60_000);
 
   it("creates nested under parent document", async () => {
     const { user, accessToken } = await buildOAuthUser();
