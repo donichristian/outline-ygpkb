@@ -16,11 +16,13 @@ PermanentDelete.tsx`, `TeamNew/Delete.tsx`, `UserDelete.tsx`, `DesktopRedirect.t
 
 | Task | Location |
 |------|----------|
-| Document view | `scenes/Document/` (page at `components/Document.tsx`, 560) |
+| Document view | `scenes/Document/` (page at `components/Document.tsx`, 633; → `Document/AGENTS.md`) |
 | Settings pages | `scenes/Settings/*.tsx` (Profile, Security, Groups, Templates…) |
 | Collection view | `scenes/Collection/` |
 | Search | `scenes/Search/` |
 | Public share render | `scenes/Shared/` |
+| Auth screens | `scenes/Login/` (21 files) — `Login.tsx`, `LoginProvider`, `PasskeyIcon` |
+| Fork dev tools | `scenes/Developer/` — `ExampleData.ts` is generated, `Settings.tsx` seeds/reset |
 
 ## Conventions
 
@@ -37,5 +39,6 @@ PermanentDelete.tsx`, `TeamNew/Delete.tsx`, `UserDelete.tsx`, `DesktopRedirect.t
 
 ## Hot files
 
-`Developer/components/ExampleData.ts` (2654, generated example data — not logic) ·
-`Document/components/Document.tsx` (560) · `KeyboardShortcuts.tsx` (508)
+`Developer/components/ExampleData.ts` (2656, generated example data — not logic) ·
+`Document/components/Document.tsx` (633) · `Document/components/PresentationMode.tsx`
+(530) · `KeyboardShortcuts.tsx` (528) · `Document/components/MultiplayerEditor.tsx` (506)

@@ -5,7 +5,7 @@ logic, scopes, lifecycle hooks, and audit-event emission.
 
 ## Base hierarchy (`base/`)
 
-- `Model.ts` (543) — extends `sequelize-typescript` `Model`. Adds
+- `Model.ts` (659) — extends `sequelize-typescript` `Model`. Adds
   `saveWithCtx/updateWithCtx/destroyWithCtx/restoreWithCtx/createWithCtx/
   findOrCreateWithCtx`, `findAllInBatches`, and a `changeset` getter. Its
   `@AfterCreate/@AfterUpdate/@AfterDestroy` hooks call `insertEvent` → writes an
@@ -16,7 +16,7 @@ logic, scopes, lifecycle hooks, and audit-event emission.
 
 ## Registration
 
-`models/index.ts` re-exports every concrete model (NOT `base/`).
+`models/index.ts` re-exports 40 concrete models (NOT `base/`).
 `storage/database.ts` does `import * as models` and passes `Object.values(models)`
 to `new Sequelize({...})`, so `sequelize-typescript` registers them; access via
 `sequelize.models.document` inside hooks. `sequelizeReadOnly` (read replica) is
@@ -27,13 +27,23 @@ skipped in tests.
 ```
 models/
 ├── base/         Model / IdModel / ParanoidModel / ArchivableModel
-├── helpers/      Domain logic (DocumentHelper, ProsemirrorHelper, TextHelper,
-│                 AttachmentHelper, Filters, NotificationHelper, SubscriptionHelper…)
-├── decorators/   @Changeset etc.
-├── validators/
-├── oauth/
+├── helpers/      Domain logic (DocumentHelper, ProsemirrorHelper, Filters…) → helpers/AGENTS.md
+├── decorators/   @Changeset (@SkipChangeset), @CounterCache, @Encrypted, @Deprecated
+├── validators/   class-validator decorators — the only place they are allowed
+├── oauth/        OAuthClient / OAuthAuthentication (ParanoidModel),
+│                 OAuthAuthorizationCode (IdModel); prefixes ol_sk_/ol_at_/ol_rt_
 └── <Model>.ts    One file per model (Document, Collection, User, Team, …)
 ```
+
+## Membership models
+
+`UserMembership` (legacy `user_permissions` table) and `GroupMembership` carry
+`permission`, `sourceId` and optional `collectionId`/`documentId`. Hooks create
+and destroy *sourced* memberships and run `checkLastAdminBeforeUpdate` /
+`checkLastAdminBeforeDestroy`. Use `findOneForUpdate` inside a transaction;
+`GroupMembership.findRootMembershipsForDocument` for document inheritance.
+`@Changeset` records the diff (skip a field with `@SkipChangeset`), `@CounterCache`
+maintains denormalized counters, and `@Encrypted` encrypts the column.
 
 ## Conventions
 
@@ -47,9 +57,9 @@ models/
 
 ## Hot files
 
-`Document.ts` (1521) · `helpers/ProsemirrorHelper.tsx` (1532) ·
-`helpers/DocumentHelper.tsx` (1292) · `Collection.ts` (1045) · `User.ts` (941) ·
-`helpers/Filters.ts` (563)
+`Document.ts` (1949) · `helpers/ProsemirrorHelper.tsx` (1773) ·
+`helpers/DocumentHelper.tsx` (1446) · `Collection.ts` (1666) · `User.ts` (965) ·
+`helpers/Filters.ts` (626)
 
 ## Tests
 

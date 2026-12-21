@@ -47,15 +47,24 @@ app/
 - Route slugs are regex-constrained (`name-<10..15 alnum>`); always build paths
   with `routeHelpers`, never hand-concatenate `/doc/...`.
 - Tests: colocated `*.test.ts` (project `app`, jsdom). Do not create test dirs.
+- `env.ts` default export is the server-injected `window.env` boundary (313 imports).
+- `app/.oxlintrc.json` extends the root config: bans `crypto` global, `mime-types`,
+  `lodash*`, direct `~/editor` imports, and direct `prosemirror-tables`
+  `addRow*`/`addColumn*` — use `shared/editor/commands/table` wrappers.
 
 ## Anti-patterns
 
 - Do not put fetch logic in components — go through a store → `ApiClient`.
 - Do not import React unless used directly (react-jsx runtime).
 - Do not hand-edit `shared/i18n/locales/` (auto-extracted).
+- Do not import `~/editor` outside the editor shell; use `~/components/Editor`.
+- Do not add `lodash`/`mime-types` imports or direct table row/column commands.
 
 ## Largest files (beware, edit carefully)
 
-`scenes/Developer/components/ExampleData.ts` (2654, generated data) ·
-`actions/definitions/documents.tsx` (1829) · `components/Lightbox.tsx` (1262) ·
-`editor/components/SuggestionsMenu.tsx` (1199) · `editor/index.tsx` (1089)
+`scenes/Developer/components/ExampleData.ts` (2656, generated data) ·
+`actions/definitions/documents.tsx` (2001) · `components/AIChat/AIChatPanel.tsx`
+(1659) · `editor/components/SuggestionsMenu.tsx` (1348) ·
+`components/Lightbox.tsx` (1347) · `editor/index.tsx` (1354) ·
+`components/Table.tsx` (1068) · `components/WebsocketProvider.tsx` (996) ·
+`stores/DocumentsStore.ts` (895)

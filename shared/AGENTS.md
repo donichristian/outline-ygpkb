@@ -8,16 +8,16 @@ and framework-agnostic utilities. Also transcompiled into the server build.
 ```
 shared/
 ├── editor/      ProseMirror editor (nodes, marks, extensions, commands…) → editor/AGENTS.md
-├── utils/       82 helpers (urls, dates, slugs, markdown, ProsemirrorHelper…)
+├── utils/       94 helpers (urls, dates, slugs, markdown, ProsemirrorHelper…) → utils/AGENTS.md
 ├── components/  Small cross-app React components (Icon, EmojiIcon, ColorPicker…)
 ├── i18n/        i18n config + locales/ (MACHINE-GENERATED — do not edit)
-├── styles/      Design tokens: theme.ts, globals.ts, breakpoints.ts, depths.ts
+├── styles/      Design tokens: theme.ts, globals.ts, breakpoint.ts, depths.ts → styles/AGENTS.md
 ├── helpers/     AuthenticationHelper, FilterHelper
 ├── hooks/       useShare, useStores
 ├── collaboration/ Y.js/WebSocket close events
 ├── test/        editor.ts (test schema factory), setup files
 ├── schema.ts    NOT the editor schema — zod import schemas
-├── types.ts     Largest shared file (821) — global enums/interfaces
+├── types/       Global enums/interfaces; index.ts re-exports 15 modules → types/AGENTS.md
 └── validations.ts  Zod validations
 ```
 
@@ -29,7 +29,7 @@ shared/
 | Markdown round-trip | `editor/lib/markdown/{rules,serializer}.ts` |
 | Editor node/mark base classes | `editor/nodes/Node.ts`, `editor/marks/Mark.ts` |
 | Extension base + schema builder | `editor/lib/Extension.ts`, `editor/lib/ExtensionManager.ts` |
-| Global types | `types.ts` ; slugs/dates/emoji in `utils/` |
+| Global types | `types/index.ts` (barrel over 15 modules); slugs/dates/emoji in `utils/` |
 | i18n language list | `i18n/index.ts` (`languageOptions`) |
 
 ## Conventions & gotchas
@@ -45,7 +45,7 @@ shared/
   instantiated; Node/Mark extensions always are.
 - Editing a language requires updating **both** `i18n/index.ts` and the `locales`
   array in `utils/date.ts`.
-- `EDITOR_VERSION` (`editor/version.ts`) is `17.0.0`.
+- `EDITOR_VERSION` (`editor/version.ts`) is `17.1.0`.
 
 ## Anti-patterns
 
@@ -56,5 +56,7 @@ shared/
 
 ## Largest files
 
-`editor/components/Styles.ts` (2500) · `editor/commands/table.ts` (1286) ·
-`types.ts` (821) · `editor/nodes/CodeFence.ts` (771) · `editor/embeds/index.tsx` (732)
+`editor/components/Styles.ts` (3317) · `editor/commands/table.ts` (1561) ·
+`editor/nodes/CodeFence.ts` (833) · `editor/nodes/ToggleBlock.ts` (764) ·
+`editor/queries/table.ts` (754) · `editor/nodes/Image.tsx` (753) ·
+`editor/embeds/index.tsx` (751) · `editor/plugins/TableFilterPlugin.ts` (742)

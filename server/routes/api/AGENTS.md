@@ -11,27 +11,35 @@ Every `<resource>/` typically holds:
 - `<resource>.ts` — `router.post("resource.action", ...)` handlers
 - `schema.ts` — zod schemas (built on `BaseSchema` from `routes/api/schema.ts`,
   plus derived `Req/Res` types)
-- `index.ts` — wires the domain router (`<resource>.routes()`)
+- `index.ts` — usually a one-line re-export (`export { default } from "./<resource>"`);
+  `api/index.ts` imports each domain router directly and mounts it with
+  `router.use("/", <resource>.routes())`. `ai/index.ts` is the exception: it
+  composes two routers (`ai` + `aiSessions`) without a path argument so keys stay
+  `ai.chat` / `ai.sessions.*`.
 - `<resource>.test.ts` — API tests (+ `__snapshots__/`)
 
 ## Route middleware stack (in order)
 
 `auth()` → `rateLimiter(RateLimiterStrategy.…)` → `validate(Schema)` (sets
-`ctx.input`) → `transaction()` (sets `ctx.state.transaction`) → handler.
+`ctx.input`) → `transaction()` (sets `ctx.transaction`) → handler.
 
 Handler shape: `authorize(user, "action", model)` (from `server/policies/`) →
 call a `server/commands/` function → respond
 `{ data: await present<Model>(ctx, model), policies: presentPolicies(user, [model]) }`.
 
-## Middleware registration (`index.ts`)
+## Middleware registration (`api/index.ts`)
 
-requestContext → koa-body (multipart) → cleanupMultipartFiles → coalesceBody →
-userAgent → requestTracer → `apiResponse` → `apiErrorHandler` → editor →
-`apiContext` (populates `ctx.input`, `ctx.context`) → `verifyCSRFToken` →
-**plugin `Hook.API` routes** → built-in domain routers.
+requestContext → koa-body (multipart; max file `max(UPLOAD, IMPORT)` size, 10MB
+fields, 5MB JSON) → cleanupMultipartFiles → coalesceBody → userAgent →
+requestTracer → `apiResponse` → `apiErrorHandler` → editor → `verifyCSRFToken` →
+**plugin `Hook.API` routes** → built-in domain routers → catch-all
+`router.register("{/*path}", ["get", "post"], …)` throwing
+`NotFoundError("Endpoint not found")`.
 
 Plugins are registered **before** built-ins so they can override endpoints.
-Unknown paths raise `NotFoundError`.
+`installation` is only mounted when `!env.isCloudHosted`; `developer` only when
+`env.isDevelopment`. There is no `apiContext` middleware — `validate()` sets
+`ctx.input` and `transaction()` sets `ctx.transaction`.
 
 ## Conventions
 

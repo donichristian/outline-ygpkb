@@ -46,6 +46,11 @@ Per-surface fields are functions of `ActionContext`: `name: ({ t }) => t("Home")
 | Menu rendering | `app/components/Menu/DropdownMenu.tsx`, `app/menus/*.tsx` |
 | MCP tool registration | `app/utils/ModelContext.ts` |
 
+Dropdown groups come from the `sections.ts` exports (`<X>Section`, e.g.
+`DocumentSection`, `CollectionSection`), each rendering `t(...)`; shared
+factories (`dialogActionFactory`, `renameActionFactory`, `everyActiveModel`) live
+in `definitions/common.tsx`.
+
 ## Conventions
 
 - Declarative. `perform` calls store methods; bulk work uses `performBatch` / `performBatchOnActiveModels` (`definitions/common.tsx`).
