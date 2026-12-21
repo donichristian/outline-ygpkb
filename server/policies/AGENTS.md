@@ -2,7 +2,7 @@
 
 ## Overview
 
-Vendored fork of npm `cancan` (MIT credit block at bottom of `cancan.ts`). One file per model.
+Vendored fork of npm `cancan` (MIT credit block at bottom of `cancan.ts`). One file per model: 30 policy files plus `cancan.ts`, `utils.ts` and `index.ts`.
 Ability = performer class + action + target class + optional condition.
 
 | Export | Behaviour |
@@ -22,11 +22,12 @@ Fork deltas vs upstream: `AsyncLocalStorage` memo scope, membership IDs as resul
 | File | Contents |
 |---|---|
 | `cancan.ts` | `class CanCan` and the five exported helpers. |
-| `utils.ts` | Condition helpers: `and`, `or`, `isTeamModel`, `isOwner`, `isTeamAdmin`, `isTeamMember`, `isTeamMutable`, `isCollectionOwner`, `isCollectionWritable`, `isGroupAdmin`, `teamHasEntitlement`, `isCloudHosted`. |
+| `utils.ts` | Condition helpers: `and`, `or`, `isTeamModel`, `isOwner`, `isTeamAdmin`, `isTeamMember`, `isTeamMutable`, `isPersonalCollectionOwner`, `isCollectionWritable`, `isCommentingEnabled`, `isGroupAdmin`, `teamHasEntitlement`, `isCloudHosted`. |
 | `index.ts` | `export * from "./cancan"` plus one side-effect `import "./<model>"` per policy file. |
 | `<model>.ts` | The abilities for that model. |
 | `server/presenters/policy.ts` | `presentPolicies(user, models)` returns `[{ id, abilities }]`. |
 | `server/commands/` | Call `authorize` / `can` imported from `@server/policies`. |
+| `server/queues/tasks/SyncUserGroupsTask.ts` | The one task importing `policies/utils` directly. |
 
 ## Conventions
 

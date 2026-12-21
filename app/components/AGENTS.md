@@ -9,11 +9,15 @@ Flat `.tsx`/`.ts` files for primitives (`Button.tsx`, `Input*.ts*`, `Flex.tsx`,
 `Text.ts`, `Table.tsx`, `Modal.tsx`, `Tooltip.tsx`, `Toasts.tsx`, `Lightbox.tsx`,
 `Theme.tsx`, `WebsocketProvider.tsx`) plus feature folders:
 
-`Avatar/` · `Collection/` · `CommandBar/` · `DocumentExplorer/` · `EmojiDialog/` ·
-`Export/` · `HoverPreview/` · `IconPicker/` · `Icons/` · `List/` ·
-`LoadingIndicator/` · `Menu/` · `Notifications/` · `OAuthClient/` · `primitives/` ·
-`Reactions/` · `Sharing/` · `Sidebar/` · `SplitView/` · `Tabs/` · `Template/` ·
-`TemplatizeDialog/`
+`Avatar/` · `AIChat/` · `Collection/` · `CommandBar/` · `DocumentExplorer/` ·
+`DragAndDrop/` · `EmojiDialog/` · `Export/` · `HoverPreview/` · `IconPicker/` ·
+`Icons/` · `List/` · `LoadingIndicator/` · `Menu/` · `Notifications/` ·
+`OAuthClient/` · `primitives/` · `Reactions/` · `Sharing/` · `Sidebar/` ·
+`SplitView/` · `Tabs/` · `Template/` · `TemplatizeDialog/`
+
+Only some folders carry a barrel: `Sidebar/index.ts` re-exports `./App`; `Menu/`
+and `Avatar/` have none, and `Avatar/index.ts` omits `AvatarWithHoverCard` /
+`Initials` — import those by file path.
 
 ## Conventions
 
@@ -22,10 +26,14 @@ Flat `.tsx`/`.ts` files for primitives (`Button.tsx`, `Input*.ts*`, `Flex.tsx`,
   for base controls.
 - Wrap in `observer()` (mobx-react) when reading stores.
 - Import React only when used directly (react-jsx runtime).
-- `Sidebar/` is the largest subfolder (42 files) — the app's primary nav; its
-  drag-and-drop logic is in `Sidebar/hooks/useDragAndDrop.tsx` (714).
+- `Sidebar/` is the largest subfolder (57 files, 8664 LOC) — the app's primary
+  nav; drag logic in `Sidebar/hooks/useDragAndDrop.tsx` (678).
+- Shared drag primitives (`useDragRef`, `useDropRef`) live in `DragAndDrop/`;
+  feature code composes them instead of calling HTML5 DnD directly.
 
 ## Hot files (edit carefully)
 
-`Lightbox.tsx` (1262) · `WebsocketProvider.tsx` (846) · `Table.tsx` (742) ·
-`Sidebar/hooks/useDragAndDrop.tsx` (714) · `Sidebar/components/DocumentLink.tsx` (518)
+`Lightbox.tsx` (1347) · `AIChat/AIChatPanel.tsx` (1659) · `Table.tsx` (1068) ·
+`WebsocketProvider.tsx` (996) · `Sidebar/hooks/useDragAndDrop.tsx` (678) ·
+`Sidebar/components/StarredLink.tsx` (551) · `Sidebar/App.tsx` (530) ·
+`Sidebar/components/DocumentLink.tsx` (412)

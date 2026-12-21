@@ -13,9 +13,9 @@ import the file directly.
 
 | Family | Files |
 |---|---|
-| Document lifecycle | `documentCreator` `documentUpdater` `documentMover` `documentDuplicator` `documentImporter` `documentCollaborativeUpdater` `documentRestorer` `documentPermanentDeleter` `collectionDuplicator` |
+| Document lifecycle | `documentCreator` `documentUpdater` `documentMover` `documentDuplicator` `documentImporter` `documentCollaborativeUpdater` `documentRestorer` `documentPermanentDeleter` `documentStateFlattener` `collectionDuplicator` |
 | Users & teams | `accountProvisioner` `userProvisioner` `userInviter` `userPermanentDeleter` `teamCreator` `teamProvisioner` `teamUpdater` `teamPermanentDeleter` |
-| Loaders & UX rows | `documentLoader` `personalCollectionLoader` `shareLoader` `starCreator` `pinCreator` `subscriptionCreator` `attachmentCreator` |
+| Loaders & UX rows | `documentLoader` `documentReader` `personalCollectionLoader` `shareLoader` `starCreator` `pinCreator` `subscriptionCreator` `attachmentCreator` |
 | Group sync | `groupsSyncer` |
 | AI chat (fork) | `aiChatSessionCreator` `aiChatMessageCreator` `aiChatSessionDestroyer` |
 
@@ -33,6 +33,9 @@ inside `Props` (`starCreator`, `attachmentCreator`, `documentImporter`).
 `Props` lives in the command file, but the route owns the zod schema
 (`server/routes/api/documents/schema.ts`) and destructures `ctx.input.body`
 itself into an explicit `Props` object — keep both field lists in sync.
+Exceptions: `documentPermanentDeleter` takes `Document[]` with no `ctx` and
+returns a count; `documentStateFlattener` is props-only; `documentReader` pages
+at 20000 (default) / 60000 (max).
 
 **Writes.** `ctx.state.transaction` comes from the `transaction()` middleware
 (`server/middlewares/transaction.ts`); pass it to every query. Write through
@@ -44,18 +47,15 @@ hooks write an `Event` row and `Event`'s `@AfterSave` hook pushes it to
 `WebsocketsProcessor` react to it. Raw `.save()` / `.create()` writes the row
 but emits no `Event`: search, notifications, revisions and websocket updates never fire.
 
-**Authorization helpers.** `authorizeDocumentCreate` and `authorizeDocumentPublish`
-(both in `documentCreator.ts`) are reused by `server/routes/api/documents/documents.ts`
-and `server/mcp/tools/documents.ts`. The loaders that other layers import live
-beside them, not in `documentCreator.ts`: `documentsDuplicator` is also exported
-from `documentDuplicator.ts`, `provisionFirstCollection` from
-`accountProvisioner.ts`, `resolvePersonalCollectionId` from
-`personalCollectionLoader.ts`, and `loadPublicShare` from `shareLoader.ts`.
+**Authorization helpers.** `authorizeDocumentCreate` / `authorizeDocumentPublish`
+(`documentCreator.ts`) are reused by `routes/api/documents/documents.ts` and
+`mcp/tools/documents.ts`. Other exported loaders live in their own files:
+`documentsDuplicator`, `provisionFirstCollection`, `resolvePersonalCollectionId`,
+`loadPublicShare`.
 
 **Naming and tests.** File name `<entity><Verb>.ts` camelCase, one command
-per file, colocated `<name>.test.ts`. Server tests share a module registry
-per worker: a test using `vi.mock` or `vi.resetModules` must start with
-`// @vitest-isolate true` as its first line.
+per file, colocated `<name>.test.ts`. Tests using `vi.mock`/`vi.resetModules`
+start with `// @vitest-isolate true` (shared module registry per worker).
 
 **Command vs model method.** Model method when one row and its own invariants
 are involved (`document.publish`, `document.restoreTo`,
@@ -75,7 +75,6 @@ structure and pins, `documentDuplicator` calls `documentCreator` per copy,
   the stale pin for the previous collection).
 - Reading `document.collection` after a save — structure hooks replace the
   loaded association, so policies see stale membership; reload with `Document.findByPk(id, { userId })`.
-- Re-implementing a permission check in a route instead of calling the
-  exported `authorize*` helper — route and MCP tool drift apart.
+- Re-implementing a permission check in a route instead of calling `authorize*` helpers — route and MCP tool drift apart.
 - Comparing revisions outside a lock — `documentUpdater` locks the row
   (`lock: transaction.LOCK.UPDATE`) and throws `DocumentConflictError` when `lastRevision` no longer matches.

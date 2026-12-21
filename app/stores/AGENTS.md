@@ -13,18 +13,18 @@ via `useStores()`.
   → `presence`, `DialogsStore` → `dialogs`, `UiStore` → `ui`. Calls
   `enablePersistence()` (IndexedDB per team) on construction. Helpers:
   `getStoreForModelName`, `clear`, `enable/disablePersistence`.
-- `base/Store.ts` (667) — generic `Store<T extends Model>`: `data: Map`,
+- `base/Store.ts` (693) — generic `Store<T extends Model>`: `data: Map`,
   `isFetching/isSaving/isLoaded` observables, RPC actions via `RPCAction` enum,
   pagination via `PAGINATION_SYMBOL`, `apiEndpoint`/`responseKey`, `persistable`.
 - `base/IndexedStore.ts` — fractional-index ordering. `base/StorePersistence.ts`
-  — IndexedDB cache.
+  (333) — IndexedDB cache.
 
 ## Key stores
 
 | Store | Responsibility |
 |-------|----------------|
 | `AuthStore` | session, current user/team, login/logout |
-| `DocumentsStore` (794) | document collection, tree, publish/move, templates |
+| `DocumentsStore` (895) | document collection, tree, publish/move, templates |
 | `CollectionsStore` | collections (hierarchical) |
 | `UsersStore` / `GroupsStore` / `MembershipsStore` / `User*`/`Group*` | org + permissions |
 | `PoliciesStore` | cached `Policy` cancan checks |
@@ -39,3 +39,5 @@ via `useStores()`.
 - Mutations are `@action`; derived values are `computed` (prefer over
   recalculating in render).
 - Tests colocated `*.test.ts` (project `app`, jsdom; e.g. `DocumentsStore.test.ts`).
+- List rows must not call a lookup that scans `orderedData` — it subscribes every
+  row to the whole collection; use a `data.get(id)` style accessor or a map.
